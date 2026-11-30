@@ -11,7 +11,7 @@ Ein interaktiver Terminal-Wrapper mit Katzen-UI für Linux-Paketmanager (`pacman
 ## Installation
 
 ```bash
-sudo curl -fsSL [https://raw.githubusercontent.com/lunaylancat/cats/main/cats](https://raw.githubusercontent.com/lunaylancat/cats/main/cats) -o /usr/local/bin/cats
+sudo curl -fsSL https://raw.githubusercontent.com/lunaylancat/cats/main/cats -o /usr/local/bin/cats
 sudo chmod +x /usr/local/bin/cats
 ```
 
