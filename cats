@@ -12,7 +12,7 @@ import threading
 import urllib.request
 import tempfile
 
-VERSION = "2.1.1"
+VERSION = "2.1.2"
 GITHUB_RAW_URL = "https://raw.githubusercontent.com/lunaylancat/cats/main/cats"
 GITHUB_REPO_URL = "https://github.com/lunaylancat/cats"
 
