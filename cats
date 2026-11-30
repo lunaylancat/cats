@@ -12,7 +12,7 @@ import threading
 
 VERSION = "2.0.1"
 
-# ANSI Farben
+# ANSI Colors
 CYAN = "\033[96m"
 BRIGHT_CYAN = "\033[38;2;37;186;235m"
 BLUE = "\033[94m"
@@ -31,9 +31,9 @@ MEOWS = [
     "Meow!",
     "Mrrp~",
     "Purrrr...",
-    "Miau!",
+    "Mew!",
     "Nya~",
-    "Mrow? *schnurr*",
+    "Mrow? *purr*",
     "Blep! :P"
 ]
 
@@ -82,7 +82,7 @@ def detect_environment():
         except OSError:
             pass
 
-    # Primären System-Paketmanager erkennen
+    # Detect primary system package manager
     native = "unknown"
     label_distro = os_id or "linux"
 
@@ -111,7 +111,7 @@ def detect_environment():
         native = "nix"
         label_distro = "nixos"
 
-    # Verfügbare Backends sammeln
+    # Collect available backends
     backends = []
     if native == "arch":
         backends.append("pacman")
@@ -134,7 +134,7 @@ def detect_environment():
     elif native == "nix":
         backends.append("nix")
 
-    # Universelle Paketmanager (zusätzlich)
+    # Universal package managers (additional)
     extras = []
     if shutil.which("flatpak"):
         extras.append("flatpak")
@@ -161,12 +161,12 @@ def print_banner():
     print(art)
     active_str = ", ".join(ENV_INFO["all"]) if ENV_INFO["all"] else "none"
     print(f"  {BOLD}{WHITE}cats{RESET} {BRIGHT_CYAN}v{VERSION}{RESET} {MAGENTA}{BOLD}{ENV_INFO['label']}{RESET} {DIM}│{RESET} {DIM}Clever Alternative Terminal Search{RESET}")
-    print(f"  {DIM}Aktive Krallen:{RESET} {BRIGHT_CYAN}{active_str}{RESET}")
-    print(f"  {DIM}Developer:{RESET}          {WHITE}Lunay Lancat{RESET} {DIM}│{RESET} {BRIGHT_CYAN}https://lunay.lancat.de{RESET}")
+    print(f"  {DIM}Active claws:{RESET} {BRIGHT_CYAN}{active_str}{RESET}")
+    print(f"  {DIM}About:{RESET}        {WHITE}Lunay Lancat{RESET} {DIM}│{RESET} {BRIGHT_CYAN}https://lunay.lancat.de{RESET}")
     divider("═", 64, BRIGHT_CYAN)
 
 class CatTaskUI:
-    def __init__(self, initial_status="Bereite Pfoten vor"):
+    def __init__(self, initial_status="Preparing paws"):
         self.status = initial_status
         self.detail = ""
         self.running = False
@@ -229,25 +229,25 @@ class CatTaskUI:
 def detect_phase(clean_line, ui):
     low = clean_line.lower()
     if any(k in low for k in ["synchronisiere", "synchronizing", "hit:", "get:", "holen:", "ok:", "reading package lists", "paketlisten", "metadata", "metadaten", "fetch", "updating repositories"]):
-        ui.set_status("Schnüffle nach neuen Paketlisten...")
+        ui.set_status("Sniffing for fresh package lists...")
     elif any(k in low for k in ["widersprüchen", "conflicts", "resolving dependencies", "löse abhängigkeiten", "dependency tree", "abhängigkeitsbaum", "calculating"]):
-        ui.set_status("Sortiere Abhängigkeiten im Körbchen...")
+        ui.set_status("Sorting dependencies in the basket...")
     elif "pkbuild" in low or ("überprüfe" in low and "source" in low) or ("checking" in low and "sources" in low):
-        ui.set_status("Prüfe Bauplan (PKGBUILD)...")
+        ui.set_status("Inspecting blueprint (PKGBUILD)...")
     elif any(k in low for k in ["lade", "downloading", "empfange", "retrieving", "cloning", "klone", "pulling"]):
-        ui.set_status("Jage Dateien aus dem Netz...", clean_line.strip())
+        ui.set_status("Hunting files from the web...", clean_line.strip())
     elif any(k in low for k in ["entpacke", "extracting", "unpacking", "vorbereitung zum entpacken"]):
-        ui.set_status("Packe Karton aus...", clean_line.strip())
+        ui.set_status("Unpacking the cardboard box...", clean_line.strip())
     elif any(k in low for k in ["starte build()", "starting build()", "compiling", "building", "cmake", "cargo", "make["]):
-        ui.set_status("Bastle & kompiliere Paket...", "Das kann kurz dauern, purrr")
+        ui.set_status("Crafting & compiling package...", "This may take a moment, purrr")
     elif any(k in low for k in ["starte package()", "starting package()", "erzeuge paket", "creating package"]):
-        ui.set_status("Schnüre fertiges Paket zusammen...")
+        ui.set_status("Bundling up the finished package...")
     elif any(k in low for k in ["installiere", "installing", "aktualisiere", "upgrading", "setting up", "wird eingerichtet", "deploying"]):
-        ui.set_status("Lege Paket ins System-Körbchen...", clean_line.strip())
+        ui.set_status("Placing package into system basket...", clean_line.strip())
     elif any(k in low for k in ["entferne", "removing", "purging", "wird gelöscht", "erasing", "uninstalling"]):
-        ui.set_status("Kratze Paket aus dem System...", clean_line.strip())
+        ui.set_status("Scratching package out of system...", clean_line.strip())
     elif any(k in low for k in ["post-transaction", "processing triggers", "trigger für", "scriptlet"]):
-        ui.set_status("Führe letzte Fellpflege-Hooks aus...")
+        ui.set_status("Running final grooming hooks...")
 
 def is_prompt(clean_text):
     stripped = clean_text.strip()
@@ -279,11 +279,11 @@ def is_prompt(clean_text):
 def ensure_sudo():
     if os.geteuid() == 0:
         return True
-    print(f"  {DIM}🔑 Prüfe Krallen-Berechtigung (sudo)...{RESET}")
+    print(f"  {DIM}🔑 Checking claw permissions (sudo)...{RESET}")
     res = subprocess.run(["sudo", "-v"])
     return res.returncode == 0
 
-def run_with_cat_ui(cmd, initial_status="Arbeite im Hintergrund"):
+def run_with_cat_ui(cmd, initial_status="Working in the background"):
     ui = CatTaskUI(initial_status)
     master_fd, slave_fd = pty.openpty()
 
@@ -332,7 +332,7 @@ def run_with_cat_ui(cmd, initial_status="Arbeite im Hintergrund"):
                 if is_prompt(clean_tail):
                     ui.pause()
                     question = clean_tail.strip()
-                    print(f"\n  {YELLOW}🐱 Meow! Bestätigung nötig:{RESET}")
+                    print(f"\n  {YELLOW}🐱 Meow! Confirmation required:{RESET}")
                     try:
                         user_reply = input(f"  {BOLD}{WHITE}{question}{RESET} ")
                     except (KeyboardInterrupt, EOFError):
@@ -365,7 +365,7 @@ def run_with_cat_ui(cmd, initial_status="Arbeite im Hintergrund"):
     return proc.returncode, recent_lines
 
 # =====================================================================
-# SUCH-BACKENDS
+# SEARCH BACKENDS
 # =====================================================================
 
 def search_arch(query):
@@ -547,7 +547,6 @@ def search_alpine(query):
         for line in out.splitlines():
             if " - " in line:
                 pkg_full, desc = line.split(" - ", 1)
-                # paketname-version-rel trennen
                 m = re.match(r"^(.+?)-([0-9][^-]*-r[0-9]+)$", pkg_full.strip())
                 name = m.group(1) if m else pkg_full.strip()
                 ver = m.group(2) if m else "?"
@@ -648,7 +647,7 @@ def search_nix(query):
         pass
     return results[:35]
 
-# --- UNIVERSELLE EXTRAS (Flatpak, Snap, Brew) ---
+# --- UNIVERSAL EXTRAS (Flatpak, Snap, Brew) ---
 
 def search_flatpak(query):
     results = []
@@ -734,7 +733,7 @@ def search_brew(query):
                     "name": name,
                     "pkg_id": name,
                     "version": "brew",
-                    "desc": "Homebrew Formel / Cask",
+                    "desc": "Homebrew Formula / Cask",
                     "installed": name in installed_brew,
                     "source": "brew"
                 })
@@ -773,7 +772,7 @@ def search_all_sources(query):
     return results
 
 # =====================================================================
-# BEFEHLE: SEARCH, REMOVE, UPDATE
+# COMMANDS: SEARCH, REMOVE, UPDATE
 # =====================================================================
 
 def get_repo_color(repo):
@@ -787,44 +786,44 @@ def get_repo_color(repo):
 
 def cmd_search(query):
     if not ENV_INFO["all"]:
-        print(f"\n  {RED}😿 Fauch! Kein unterstützter Paketmanager auf diesem System gefunden.{RESET}\n")
+        print(f"\n  {RED}😿 Hiss! No supported package manager found on this system.{RESET}\n")
         return
 
     print()
     sources_txt = " & ".join(ENV_INFO["all"])
-    loader = CatTaskUI(f"Schnüffle ({sources_txt}) nach '{query}' *sniff sniff*")
+    loader = CatTaskUI(f"Sniffing ({sources_txt}) for '{query}' *sniff sniff*")
     loader.start()
     results = search_all_sources(query)
     loader.stop()
 
     if not results:
-        print(f"  {RED}😿 Fauch! Keine Beute für '{query}' gefunden, meow.{RESET}\n")
+        print(f"  {RED}😿 Hiss! No prey found for '{query}', meow.{RESET}\n")
         return
 
     divider("─", 64, BRIGHT_CYAN)
-    print(f"  {BRIGHT_CYAN}🐱 Purrrr! {BOLD}{len(results)}{RESET}{BRIGHT_CYAN} Leckerbissen für '{query}' gefunden:{RESET}")
+    print(f"  {BRIGHT_CYAN}🐱 Purrrr! Found {BOLD}{len(results)}{RESET}{BRIGHT_CYAN} treats for '{query}':{RESET}")
     divider("─", 64, BRIGHT_CYAN)
 
     for idx, pkg in enumerate(results, start=1):
         repo_color = get_repo_color(pkg["repo"])
-        inst_tag = f" {BRIGHT_CYAN}✔ [Im Körbchen]{RESET}" if pkg["installed"] else ""
+        inst_tag = f" {BRIGHT_CYAN}✔ [In basket]{RESET}" if pkg["installed"] else ""
         print(f"  {BOLD}{YELLOW}{idx:>2}{RESET} {DIM}│{RESET} {repo_color}{pkg['repo']}{RESET}/{BOLD}{WHITE}{pkg['name']}{RESET} {DIM}({pkg['version']}){RESET}{inst_tag}")
         if pkg["desc"]:
             print(f"     {DIM}└─ {pkg['desc']}{RESET}")
 
     divider("─", 64, DIM)
     try:
-        choice = input(f"  {BRIGHT_CYAN}🐾 Meow?{RESET} {BOLD}Welche Nummer soll ich fangen?{RESET} {DIM}(0 / Enter = Wegschleichen):{RESET} ").strip()
+        choice = input(f"  {BRIGHT_CYAN}🐾 Meow?{RESET} {BOLD}Which number should I catch?{RESET} {DIM}(0 / Enter = Sneak away):{RESET} ").strip()
     except (KeyboardInterrupt, EOFError):
-        print(f"\n  {DIM}*huscht unter das Sofa* Abgebrochen, meow.{RESET}\n")
+        print(f"\n  {DIM}*darts under the sofa* Aborted, meow.{RESET}\n")
         return
 
     if not choice or choice == "0":
-        print(f"  {DIM}Purr... dann rolle ich mich wieder zusammen. Beendet.{RESET}\n")
+        print(f"  {DIM}Purr... curling back up to sleep. Exited.{RESET}\n")
         return
 
     if not choice.isdigit():
-        print(f"  {RED}Hiss! Das ist keine gültige Zahl, meow.{RESET}\n")
+        print(f"  {RED}Hiss! That is not a valid number, meow.{RESET}\n")
         return
 
     num = int(choice)
@@ -836,11 +835,11 @@ def cmd_search(query):
 
         needs_sudo = src not in ("yay", "paru", "flatpak", "brew", "nix")
         if needs_sudo and not ensure_sudo():
-            print(f"  {RED}Fauch! Ohne Sudo-Erlaubnis darf ich nichts installieren.{RESET}\n")
+            print(f"  {RED}Hiss! Without sudo permission I cannot install anything.{RESET}\n")
             return
 
         divider("═", 64, BRIGHT_CYAN)
-        print(f"  {BRIGHT_CYAN}🐱 Mrrp! Installiere {BOLD}{selected['name']}{RESET}{BRIGHT_CYAN} via {src}...{RESET}")
+        print(f"  {BRIGHT_CYAN}🐱 Mrrp! Installing {BOLD}{selected['name']}{RESET}{BRIGHT_CYAN} via {src}...{RESET}")
         divider("─", 64, DIM)
 
         cmd_map = {
@@ -861,23 +860,23 @@ def cmd_search(query):
         }
 
         cmd = cmd_map[src]
-        code, logs = run_with_cat_ui(cmd, f"Hole & installiere {selected['name']}")
+        code, logs = run_with_cat_ui(cmd, f"Catching & installing {selected['name']}")
         divider("═", 64, GREEN if code == 0 else RED)
         if code == 0:
-            print(f"  {GREEN}Purrrr~ {BOLD}{selected['name']}{RESET}{GREEN} liegt jetzt sauber im Körbchen, meow! 🐾{RESET}\n")
+            print(f"  {GREEN}Purrrr~ {BOLD}{selected['name']}{RESET}{GREEN} is now cozy in your basket, meow! 🐾{RESET}\n")
         else:
-            print(f"  {RED}😿 Fauch! Beim Installieren von {selected['name']} ist etwas schiefgelaufen:{RESET}")
+            print(f"  {RED}😿 Hiss! Something went wrong while installing {selected['name']}:{RESET}")
             for err_line in logs[-6:]:
                 print(f"     {DIM}{err_line}{RESET}")
             print()
     else:
-        print(f"  {RED}Fauch! Diese Nummer steht nicht auf der Liste.{RESET}\n")
+        print(f"  {RED}Hiss! That number is not on the list.{RESET}\n")
 
 def cmd_remove(pkg_name):
     print()
     native = ENV_INFO["native"]
 
-    # Prüfen ob es ein Flatpak, Snap oder Brew Paket ist, bevor System-Manager genutzt wird
+    # Check if it's a Flatpak, Snap, or Brew package before using the system manager
     src = native
     if "flatpak" in ENV_INFO["extras"]:
         chk = subprocess.run(["flatpak", "info", pkg_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -894,11 +893,11 @@ def cmd_remove(pkg_name):
 
     needs_sudo = src not in ("flatpak", "brew")
     if needs_sudo and not ensure_sudo():
-        print(f"  {RED}Fauch! Ohne Sudo-Erlaubnis darf ich nichts löschen.{RESET}\n")
+        print(f"  {RED}Hiss! Without sudo permission I cannot remove anything.{RESET}\n")
         return
 
     divider("═", 64, YELLOW)
-    print(f"  {YELLOW}😾 *Krallen ausfahr* Entferne {BOLD}{pkg_name}{RESET}{YELLOW} ({src}) im Hintergrund...{RESET}")
+    print(f"  {YELLOW}😾 *Claws out* Removing {BOLD}{pkg_name}{RESET}{YELLOW} ({src}) in the background...{RESET}")
     divider("─", 64, DIM)
 
     if src == "arch":
@@ -926,15 +925,15 @@ def cmd_remove(pkg_name):
     elif src == "brew":
         cmd = ["brew", "uninstall", pkg_name]
     else:
-        print(f"  {RED}Fauch! Unbekannter Paketmanager.{RESET}\n")
+        print(f"  {RED}Hiss! Unknown package manager.{RESET}\n")
         return
 
-    code, logs = run_with_cat_ui(cmd, f"Kratze {pkg_name} weg")
+    code, logs = run_with_cat_ui(cmd, f"Scratching away {pkg_name}")
     divider("═", 64, BRIGHT_CYAN if code == 0 else RED)
     if code == 0:
-        print(f"  {BRIGHT_CYAN}Meow, {pkg_name} ist weg und alles wieder sauber geleckt. 🐾{RESET}\n")
+        print(f"  {BRIGHT_CYAN}Meow, {pkg_name} is gone and everything is licked clean. 🐾{RESET}\n")
     else:
-        print(f"  {RED}😿 Fauch! Konnte {pkg_name} nicht entfernen:{RESET}")
+        print(f"  {RED}😿 Hiss! Could not remove {pkg_name}:{RESET}")
         for err_line in logs[-5:]:
             print(f"     {DIM}{err_line}{RESET}")
         print()
@@ -943,12 +942,12 @@ def cmd_update(pkg_name=None):
     print()
     native = ENV_INFO["native"]
     if not ensure_sudo():
-        print(f"  {RED}Fauch! Ohne Sudo-Erlaubnis darf ich keine Updates machen.{RESET}\n")
+        print(f"  {RED}Hiss! Without sudo permission I cannot run updates.{RESET}\n")
         return
 
     divider("═", 64, BRIGHT_CYAN)
     if pkg_name:
-        print(f"  {BRIGHT_CYAN}🐱 Mrrp! Putze {BOLD}{pkg_name}{RESET}{BRIGHT_CYAN} auf Hochglanz...{RESET}")
+        print(f"  {BRIGHT_CYAN}🐱 Mrrp! Polishing {BOLD}{pkg_name}{RESET}{BRIGHT_CYAN} to a shine...{RESET}")
         divider("─", 64, DIM)
 
         if native == "arch":
@@ -976,12 +975,12 @@ def cmd_update(pkg_name=None):
         elif native == "nix":
             cmd = ["nix", "profile", "upgrade", pkg_name]
         else:
-            print(f"  {RED}Fauch! Unbekanntes System.{RESET}\n")
+            print(f"  {RED}Hiss! Unknown system.{RESET}\n")
             return
 
-        code, logs = run_with_cat_ui(cmd, f"Aktualisiere {pkg_name}")
+        code, logs = run_with_cat_ui(cmd, f"Updating {pkg_name}")
     else:
-        print(f"  {BRIGHT_CYAN}✨ Purrrr... Große Fellpflege ({', '.join(ENV_INFO['all'])}) läuft!{RESET}")
+        print(f"  {BRIGHT_CYAN}✨ Purrrr... Full grooming session ({', '.join(ENV_INFO['all'])}) running!{RESET}")
         divider("─", 64, DIM)
 
         if native == "arch":
@@ -1003,37 +1002,37 @@ def cmd_update(pkg_name=None):
         elif native == "nix":
             cmd = ["nix", "profile", "upgrade", ".*"]
         else:
-            print(f"  {RED}Fauch! Unbekanntes System.{RESET}\n")
+            print(f"  {RED}Hiss! Unknown system.{RESET}\n")
             return
 
-        code, logs = run_with_cat_ui(cmd, "Aktualisiere System & Pakete")
+        code, logs = run_with_cat_ui(cmd, "Updating system & packages")
 
-        # Universelle Zusatz-Paketmanager bei Voll-Update ebenfalls aktualisieren
+        # Update universal package managers during full system update as well
         if code == 0 and "flatpak" in ENV_INFO["extras"]:
-            run_with_cat_ui(["flatpak", "update", "-y"], "Putze Flatpak-Apps")
+            run_with_cat_ui(["flatpak", "update", "-y"], "Grooming Flatpak apps")
         if code == 0 and "snap" in ENV_INFO["extras"]:
-            run_with_cat_ui(["sudo", "snap", "refresh"], "Frische Snaps auf")
+            run_with_cat_ui(["sudo", "snap", "refresh"], "Refreshing Snaps")
         if code == 0 and "brew" in ENV_INFO["extras"]:
-            run_with_cat_ui(["brew", "upgrade"], "Aktualisiere Homebrew")
+            run_with_cat_ui(["brew", "upgrade"], "Updating Homebrew")
 
     divider("═", 64, GREEN if code == 0 else RED)
     if code == 0:
-        print(f"  {GREEN}Purrrr~ Alles wieder blitzblank und auf dem neuesten Stand! 🐾{RESET}\n")
+        print(f"  {GREEN}Purrrr~ Everything is sparkling clean and up to date! 🐾{RESET}\n")
     else:
-        print(f"  {RED}😿 Fauch! Beim Update gab es ein Problem:{RESET}")
+        print(f"  {RED}😿 Hiss! Something went wrong during the update:{RESET}")
         for err_line in logs[-6:]:
             print(f"     {DIM}{err_line}{RESET}")
         print()
 
 def print_help():
     print_banner()
-    mgr_hint = " & ".join(ENV_INFO["all"]) if ENV_INFO["all"] else "Paketmanager"
-    print(f"  {BOLD}{WHITE}Meow! So benutzt du mich ({ENV_INFO['label']}):{RESET}\n")
-    print(f"  {BRIGHT_CYAN}cats{RESET}              {DIM}│{RESET} Zeigt Katze, OS, aktive Backends & Version")
-    print(f"  {BRIGHT_CYAN}cats -s <NAME>{RESET}    {DIM}│{RESET} Schnüffelt in {mgr_hint}")
-    print(f"  {BRIGHT_CYAN}cats -r <NAME>{RESET}    {DIM}│{RESET} Kratzt ein Paket inkl. Abhängigkeiten weg")
-    print(f"  {BRIGHT_CYAN}cats -u{RESET}           {DIM}│{RESET} Große Fellpflege für das gesamte System")
-    print(f"  {BRIGHT_CYAN}cats -u <NAME>{RESET}    {DIM}│{RESET} Putzt ein einzelnes Paket auf die neueste Version")
+    mgr_hint = " & ".join(ENV_INFO["all"]) if ENV_INFO["all"] else "package managers"
+    print(f"  {BOLD}{WHITE}Meow! Here is how to use me ({ENV_INFO['label']}):{RESET}\n")
+    print(f"  {BRIGHT_CYAN}cats{RESET}              {DIM}│{RESET} Shows cat art, OS, active backends & version")
+    print(f"  {BRIGHT_CYAN}cats -s <NAME>{RESET}    {DIM}│{RESET} Sniffs in {mgr_hint}")
+    print(f"  {BRIGHT_CYAN}cats -r <NAME>{RESET}    {DIM}│{RESET} Scratches away a package & unused dependencies")
+    print(f"  {BRIGHT_CYAN}cats -u{RESET}           {DIM}│{RESET} Full grooming session for the entire system")
+    print(f"  {BRIGHT_CYAN}cats -u <NAME>{RESET}    {DIM}│{RESET} Polishes a single package to the latest version")
     divider("─", 64, DIM)
 
 def main():
@@ -1049,12 +1048,12 @@ def main():
         print_help()
     elif flag == "-s":
         if len(args) < 2:
-            print(f"\n  {RED}Miau? Du musst mir schon sagen, wonach ich suchen soll! Beispiel: cats -s neovim{RESET}\n")
+            print(f"\n  {RED}Mew? You need to tell me what to search for! Example: cats -s neovim{RESET}\n")
             sys.exit(1)
         cmd_search(" ".join(args[1:]))
     elif flag == "-r":
         if len(args) < 2:
-            print(f"\n  {RED}Miau? Welches Paket soll ich wegkratzen? Beispiel: cats -r neovim{RESET}\n")
+            print(f"\n  {RED}Mew? Which package should I scratch away? Example: cats -r neovim{RESET}\n")
             sys.exit(1)
         cmd_remove(args[1])
     elif flag == "-u":
@@ -1063,7 +1062,7 @@ def main():
         else:
             cmd_update()
     else:
-        print(f"\n  {RED}Fauch! Unbekannte Option: {flag}{RESET}")
+        print(f"\n  {RED}Hiss! Unknown option: {flag}{RESET}")
         print_help()
         sys.exit(1)
 
