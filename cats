@@ -174,17 +174,22 @@ def parse_version(ver_str):
     parts = re.findall(r"\d+", ver_str)
     return tuple(int(p) for p in parts) if parts else (0,)
 
-def fetch_remote_script(timeout=2.0):
+def fetch_remote_script(timeout=3.5):
+    url = f"{GITHUB_RAW_URL}?t={int(time.time())}"
     req = urllib.request.Request(
-        GITHUB_RAW_URL,
-        headers={"User-Agent": f"cats/{VERSION}", "Cache-Control": "no-cache"}
+        url,
+        headers={
+            "User-Agent": f"cats/{VERSION}",
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache"
+        }
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
 def check_for_self_update():
     try:
-        content = fetch_remote_script(timeout=1.5)
+        content = fetch_remote_script(timeout=3.5)
         match = re.search(r'^VERSION\s*=\s*["\']([^"\']+)["\']', content, re.MULTILINE)
         if match:
             remote_ver = match.group(1).strip()
@@ -194,7 +199,6 @@ def check_for_self_update():
                 print(f"  {DIM}Run {RESET}{BRIGHT_CYAN}{BOLD}cats update{RESET}{DIM} to fetch the latest version from GitHub.{RESET}")
                 divider("─", 64, YELLOW)
     except Exception:
-        # Silently ignore network timeouts or offline state
         pass
 
 def cmd_self_update():
