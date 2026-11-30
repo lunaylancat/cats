@@ -9,8 +9,12 @@ import re
 import random
 import time
 import threading
+import urllib.request
+import tempfile
 
-VERSION = "2.0.1"
+VERSION = "2.1.0"
+GITHUB_RAW_URL = "https://raw.githubusercontent.com/lunaylancat/cats/main/cats"
+GITHUB_REPO_URL = "https://github.com/lunaylancat/cats"
 
 # ANSI Colors
 CYAN = "\033[96m"
@@ -82,7 +86,6 @@ def detect_environment():
         except OSError:
             pass
 
-    # Detect primary system package manager
     native = "unknown"
     label_distro = os_id or "linux"
 
@@ -111,7 +114,6 @@ def detect_environment():
         native = "nix"
         label_distro = "nixos"
 
-    # Collect available backends
     backends = []
     if native == "arch":
         backends.append("pacman")
@@ -134,7 +136,6 @@ def detect_environment():
     elif native == "nix":
         backends.append("nix")
 
-    # Universal package managers (additional)
     extras = []
     if shutil.which("flatpak"):
         extras.append("flatpak")
@@ -164,6 +165,96 @@ def print_banner():
     print(f"  {DIM}Active claws:{RESET} {BRIGHT_CYAN}{active_str}{RESET}")
     print(f"  {DIM}About:{RESET}        {WHITE}Lunay Lancat{RESET} {DIM}│{RESET} {BRIGHT_CYAN}https://lunay.lancat.de{RESET}")
     divider("═", 64, BRIGHT_CYAN)
+
+# =====================================================================
+# SELF-UPDATE CHECK & UPDATER
+# =====================================================================
+
+def parse_version(ver_str):
+    parts = re.findall(r"\d+", ver_str)
+    return tuple(int(p) for p in parts) if parts else (0,)
+
+def fetch_remote_script(timeout=2.0):
+    req = urllib.request.Request(
+        GITHUB_RAW_URL,
+        headers={"User-Agent": f"cats/{VERSION}", "Cache-Control": "no-cache"}
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8", errors="replace")
+
+def check_for_self_update():
+    try:
+        content = fetch_remote_script(timeout=1.5)
+        match = re.search(r'^VERSION\s*=\s*["\']([^"\']+)["\']', content, re.MULTILINE)
+        if match:
+            remote_ver = match.group(1).strip()
+            if parse_version(remote_ver) > parse_version(VERSION):
+                divider("─", 64, YELLOW)
+                print(f"  {YELLOW}🐱 Meow! A new version of {BOLD}cats{RESET}{YELLOW} is available ({DIM}v{VERSION}{RESET} {YELLOW}→ {BOLD}{GREEN}v{remote_ver}{RESET}{YELLOW})!{RESET}")
+                print(f"  {DIM}Run {RESET}{BRIGHT_CYAN}{BOLD}cats update{RESET}{DIM} to fetch the latest version from GitHub.{RESET}")
+                divider("─", 64, YELLOW)
+    except Exception:
+        # Silently ignore network timeouts or offline state
+        pass
+
+def cmd_self_update():
+    print()
+    loader = CatTaskUI("Sniffing GitHub for the latest cats version")
+    loader.start()
+    try:
+        remote_code = fetch_remote_script(timeout=8.0)
+    except Exception as e:
+        loader.stop()
+        print(f"  {RED}😿 Hiss! Could not reach GitHub ({GITHUB_REPO_URL}): {e}{RESET}\n")
+        return
+    loader.stop()
+
+    if not remote_code.startswith("#!/usr/bin/env python3") or "VERSION =" not in remote_code:
+        print(f"  {RED}😿 Hiss! Downloaded file does not look like a valid cats script. Aborted.{RESET}\n")
+        return
+
+    match = re.search(r'^VERSION\s*=\s*["\']([^"\']+)["\']', remote_code, re.MULTILINE)
+    remote_ver = match.group(1).strip() if match else "latest"
+
+    target_path = os.path.realpath(__file__)
+    divider("═", 64, BRIGHT_CYAN)
+    print(f"  {BRIGHT_CYAN}🐱 Purrrr~ Updating {BOLD}cats{RESET}{BRIGHT_CYAN} ({DIM}v{VERSION}{RESET} {BRIGHT_CYAN}→ {BOLD}v{remote_ver}{RESET}{BRIGHT_CYAN})...{RESET}")
+    divider("─", 64, DIM)
+
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as tmp:
+            tmp.write(remote_code)
+            tmp_path = tmp.name
+
+        os.chmod(tmp_path, 0o755)
+
+        if os.access(target_path, os.W_OK):
+            shutil.move(tmp_path, target_path)
+            os.chmod(target_path, 0o755)
+        else:
+            if not ensure_sudo():
+                print(f"  {RED}Hiss! Sudo permission is required to update {target_path}.{RESET}\n")
+                return
+            res = subprocess.run(["sudo", "install", "-m", "755", tmp_path, target_path])
+            if res.returncode != 0:
+                print(f"  {RED}😿 Hiss! Failed to replace {target_path}.{RESET}\n")
+                return
+
+        divider("═", 64, GREEN)
+        print(f"  {GREEN}Purrrr~ {BOLD}cats{RESET}{GREEN} has been updated to {BOLD}v{remote_ver}{RESET}{GREEN}, meow! 🐾{RESET}\n")
+    except Exception as e:
+        print(f"  {RED}😿 Hiss! Self-update failed: {e}{RESET}\n")
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+# =====================================================================
+# UI & PROCESS EXECUTION
+# =====================================================================
 
 class CatTaskUI:
     def __init__(self, initial_status="Preparing paws"):
@@ -876,7 +967,6 @@ def cmd_remove(pkg_name):
     print()
     native = ENV_INFO["native"]
 
-    # Check if it's a Flatpak, Snap, or Brew package before using the system manager
     src = native
     if "flatpak" in ENV_INFO["extras"]:
         chk = subprocess.run(["flatpak", "info", pkg_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1007,7 +1097,6 @@ def cmd_update(pkg_name=None):
 
         code, logs = run_with_cat_ui(cmd, "Updating system & packages")
 
-        # Update universal package managers during full system update as well
         if code == 0 and "flatpak" in ENV_INFO["extras"]:
             run_with_cat_ui(["flatpak", "update", "-y"], "Grooming Flatpak apps")
         if code == 0 and "snap" in ENV_INFO["extras"]:
@@ -1033,6 +1122,7 @@ def print_help():
     print(f"  {BRIGHT_CYAN}cats -r <NAME>{RESET}    {DIM}│{RESET} Scratches away a package & unused dependencies")
     print(f"  {BRIGHT_CYAN}cats -u{RESET}           {DIM}│{RESET} Full grooming session for the entire system")
     print(f"  {BRIGHT_CYAN}cats -u <NAME>{RESET}    {DIM}│{RESET} Polishes a single package to the latest version")
+    print(f"  {BRIGHT_CYAN}cats update{RESET}       {DIM}│{RESET} Updates cats itself to the latest GitHub release")
     divider("─", 64, DIM)
 
 def main():
@@ -1040,20 +1130,26 @@ def main():
 
     if not args:
         print_banner()
+        check_for_self_update()
         return
 
     flag = args[0]
 
-    if flag in ("-h", "--help"):
+    if flag == "update":
+        cmd_self_update()
+        return
+    elif flag in ("-h", "--help"):
         print_help()
     elif flag == "-s":
         if len(args) < 2:
             print(f"\n  {RED}Mew? You need to tell me what to search for! Example: cats -s neovim{RESET}\n")
+            check_for_self_update()
             sys.exit(1)
         cmd_search(" ".join(args[1:]))
     elif flag == "-r":
         if len(args) < 2:
             print(f"\n  {RED}Mew? Which package should I scratch away? Example: cats -r neovim{RESET}\n")
+            check_for_self_update()
             sys.exit(1)
         cmd_remove(args[1])
     elif flag == "-u":
@@ -1064,7 +1160,10 @@ def main():
     else:
         print(f"\n  {RED}Hiss! Unknown option: {flag}{RESET}")
         print_help()
+        check_for_self_update()
         sys.exit(1)
+
+    check_for_self_update()
 
 if __name__ == "__main__":
     main()
