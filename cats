@@ -1,0 +1,1071 @@
+#!/usr/bin/env python3
+import sys
+import os
+import pty
+import select
+import subprocess
+import shutil
+import re
+import random
+import time
+import threading
+
+VERSION = "2.0.1"
+
+# ANSI Farben
+CYAN = "\033[96m"
+BRIGHT_CYAN = "\033[38;2;37;186;235m"
+BLUE = "\033[94m"
+GREEN = "\033[92m"
+YELLOW = "\033[93m"
+MAGENTA = "\033[95m"
+RED = "\033[91m"
+WHITE = "\033[97m"
+BOLD = "\033[1m"
+DIM = "\033[2m"
+RESET = "\033[0m"
+
+ANSI_ESCAPE = re.compile(r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])')
+
+MEOWS = [
+    "Meow!",
+    "Mrrp~",
+    "Purrrr...",
+    "Miau!",
+    "Nya~",
+    "Mrow? *schnurr*",
+    "Blep! :P"
+]
+
+CAT_ARTS = [
+    f"""{BRIGHT_CYAN}
+       /\\_/\\   
+      ( o.o )  < {{meow}}
+       > ^ <   
+      /  _  \\  
+     (__/ \\__){RESET}""",
+    f"""{BRIGHT_CYAN}
+      |\\      _,,,---,,_
+      /,`.-'`'    -.  ;-;;,_   < {{meow}}
+     |,4-  ) )-,_..;\\ (  `'-'
+    '---''(_/--'  `-'\\_){RESET}""",
+    f"""{BRIGHT_CYAN}
+        /\\_/\\     /\\
+       ( ^.^ )   / /  < {{meow}}
+        (")(")__/ /{RESET}""",
+    f"""{BRIGHT_CYAN}
+       /\\_____/\\
+      /  o   o  \\  < {{meow}}
+     ( ==  ^  == )
+      )         (
+     (           )
+    ( (  )   (  ) )
+   (__(__)___(__)__){RESET}""",
+    f"""{BRIGHT_CYAN}
+      /\\_/\\  
+     ( -.- ) zZ  < {{meow}}
+      > ~ <  {RESET}"""
+]
+
+def detect_environment():
+    os_id = ""
+    id_like = ""
+    if os.path.exists("/etc/os-release"):
+        try:
+            with open("/etc/os-release", "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line.startswith("ID="):
+                        os_id = line.split("=", 1)[1].strip('"').strip("'").lower()
+                    elif line.startswith("ID_LIKE="):
+                        id_like = line.split("=", 1)[1].strip('"').strip("'").lower()
+        except OSError:
+            pass
+
+    # Primären System-Paketmanager erkennen
+    native = "unknown"
+    label_distro = os_id or "linux"
+
+    if os_id == "arch" or "arch" in id_like or shutil.which("pacman"):
+        native = "arch"
+        label_distro = os_id if os_id in ("arch", "endeavouros", "manjaro", "cachyos", "garuda") else "arch"
+    elif os_id in ("debian", "ubuntu", "linuxmint", "pop", "kali", "raspbian") or "debian" in id_like or "ubuntu" in id_like or shutil.which("apt-get"):
+        native = "debian"
+        label_distro = os_id or "debian"
+    elif os_id in ("fedora", "rhel", "centos", "rocky", "almalinux", "nobara") or "fedora" in id_like or "rhel" in id_like or shutil.which("dnf"):
+        native = "fedora"
+        label_distro = os_id or "fedora"
+    elif "suse" in os_id or "suse" in id_like or shutil.which("zypper"):
+        native = "suse"
+        label_distro = "opensuse"
+    elif os_id == "alpine" or shutil.which("apk"):
+        native = "alpine"
+        label_distro = "alpine"
+    elif os_id == "void" or shutil.which("xbps-install"):
+        native = "void"
+        label_distro = "void"
+    elif os_id == "gentoo" or shutil.which("emerge"):
+        native = "gentoo"
+        label_distro = "gentoo"
+    elif os_id == "nixos" or shutil.which("nix"):
+        native = "nix"
+        label_distro = "nixos"
+
+    # Verfügbare Backends sammeln
+    backends = []
+    if native == "arch":
+        backends.append("pacman")
+        if shutil.which("yay"):
+            backends.append("yay")
+        elif shutil.which("paru"):
+            backends.append("paru")
+    elif native == "debian":
+        backends.append("apt")
+    elif native == "fedora":
+        backends.append("dnf" if shutil.which("dnf") else "yum")
+    elif native == "suse":
+        backends.append("zypper")
+    elif native == "alpine":
+        backends.append("apk")
+    elif native == "void":
+        backends.append("xbps")
+    elif native == "gentoo":
+        backends.append("emerge")
+    elif native == "nix":
+        backends.append("nix")
+
+    # Universelle Paketmanager (zusätzlich)
+    extras = []
+    if shutil.which("flatpak"):
+        extras.append("flatpak")
+    if shutil.which("snap"):
+        extras.append("snap")
+    if shutil.which("brew"):
+        extras.append("brew")
+
+    return {
+        "native": native,
+        "label": f"for {label_distro}",
+        "backends": backends,
+        "extras": extras,
+        "all": backends + extras
+    }
+
+ENV_INFO = detect_environment()
+
+def divider(char="─", length=64, color=DIM):
+    print(f"{color}{char * length}{RESET}")
+
+def print_banner():
+    art = random.choice(CAT_ARTS).format(meow=random.choice(MEOWS))
+    print(art)
+    active_str = ", ".join(ENV_INFO["all"]) if ENV_INFO["all"] else "none"
+    print(f"  {BOLD}{WHITE}cats{RESET} {BRIGHT_CYAN}v{VERSION}{RESET} {MAGENTA}{BOLD}{ENV_INFO['label']}{RESET} {DIM}│{RESET} {DIM}Clever Alternative Terminal Search{RESET}")
+    print(f"  {DIM}Aktive Krallen:{RESET} {BRIGHT_CYAN}{active_str}{RESET}")
+    print(f"  {DIM}Developer:{RESET}          {WHITE}Lunay Lancat{RESET} {DIM}│{RESET} {BRIGHT_CYAN}https://lunay.lancat.de{RESET}")
+    divider("═", 64, BRIGHT_CYAN)
+
+class CatTaskUI:
+    def __init__(self, initial_status="Bereite Pfoten vor"):
+        self.status = initial_status
+        self.detail = ""
+        self.running = False
+        self.paused = False
+        self.thread = None
+        self.lock = threading.Lock()
+        self.paws = [
+            f"{BRIGHT_CYAN}🐾 {DIM}· · · ·{RESET}",
+            f"{DIM}· {BRIGHT_CYAN}🐾 {DIM}· · ·{RESET}",
+            f"{DIM}· · {BRIGHT_CYAN}🐾 {DIM}· ·{RESET}",
+            f"{DIM}· · · {BRIGHT_CYAN}🐾 {DIM}·{RESET}",
+            f"{DIM}· · · · {BRIGHT_CYAN}🐾{RESET}",
+            f"{DIM}· · · {BRIGHT_CYAN}🐾 {DIM}·{RESET}",
+            f"{DIM}· · {BRIGHT_CYAN}🐾 {DIM}· ·{RESET}",
+            f"{DIM}· {BRIGHT_CYAN}🐾 {DIM}· · ·{RESET}",
+        ]
+
+    def set_status(self, status, detail=""):
+        with self.lock:
+            self.status = status
+            self.detail = detail
+
+    def pause(self):
+        with self.lock:
+            self.paused = True
+        sys.stdout.write("\r\033[2K")
+        sys.stdout.flush()
+
+    def resume(self):
+        with self.lock:
+            self.paused = False
+
+    def _animate(self):
+        idx = 0
+        while self.running:
+            with self.lock:
+                paused = self.paused
+                status = self.status
+                detail = self.detail
+            if not paused:
+                paw = self.paws[idx % len(self.paws)]
+                det_str = f" {DIM}({detail[:28]}){RESET}" if detail else ""
+                sys.stdout.write(f"\r\033[2K  {paw}  {WHITE}{status}{RESET}{det_str}")
+                sys.stdout.flush()
+                idx += 1
+            time.sleep(0.11)
+
+    def start(self):
+        self.running = True
+        self.thread = threading.Thread(target=self._animate, daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        self.running = False
+        if self.thread:
+            self.thread.join()
+        sys.stdout.write("\r\033[2K")
+        sys.stdout.flush()
+
+def detect_phase(clean_line, ui):
+    low = clean_line.lower()
+    if any(k in low for k in ["synchronisiere", "synchronizing", "hit:", "get:", "holen:", "ok:", "reading package lists", "paketlisten", "metadata", "metadaten", "fetch", "updating repositories"]):
+        ui.set_status("Schnüffle nach neuen Paketlisten...")
+    elif any(k in low for k in ["widersprüchen", "conflicts", "resolving dependencies", "löse abhängigkeiten", "dependency tree", "abhängigkeitsbaum", "calculating"]):
+        ui.set_status("Sortiere Abhängigkeiten im Körbchen...")
+    elif "pkbuild" in low or ("überprüfe" in low and "source" in low) or ("checking" in low and "sources" in low):
+        ui.set_status("Prüfe Bauplan (PKGBUILD)...")
+    elif any(k in low for k in ["lade", "downloading", "empfange", "retrieving", "cloning", "klone", "pulling"]):
+        ui.set_status("Jage Dateien aus dem Netz...", clean_line.strip())
+    elif any(k in low for k in ["entpacke", "extracting", "unpacking", "vorbereitung zum entpacken"]):
+        ui.set_status("Packe Karton aus...", clean_line.strip())
+    elif any(k in low for k in ["starte build()", "starting build()", "compiling", "building", "cmake", "cargo", "make["]):
+        ui.set_status("Bastle & kompiliere Paket...", "Das kann kurz dauern, purrr")
+    elif any(k in low for k in ["starte package()", "starting package()", "erzeuge paket", "creating package"]):
+        ui.set_status("Schnüre fertiges Paket zusammen...")
+    elif any(k in low for k in ["installiere", "installing", "aktualisiere", "upgrading", "setting up", "wird eingerichtet", "deploying"]):
+        ui.set_status("Lege Paket ins System-Körbchen...", clean_line.strip())
+    elif any(k in low for k in ["entferne", "removing", "purging", "wird gelöscht", "erasing", "uninstalling"]):
+        ui.set_status("Kratze Paket aus dem System...", clean_line.strip())
+    elif any(k in low for k in ["post-transaction", "processing triggers", "trigger für", "scriptlet"]):
+        ui.set_status("Führe letzte Fellpflege-Hooks aus...")
+
+def is_prompt(clean_text):
+    stripped = clean_text.strip()
+    if not stripped:
+        return False
+    prompt_patterns = [
+        r"\[[JjYy]/[Nn]\]\s*$",
+        r"\[[Jj]/[Nn]\]\s*$",
+        r"\([JjYy]/[Nn]\)\s*$",
+        r"::\s*.*:\s*$",
+        r"==>\s*.*:\s*$",
+        r"Passwort.*:\s*$",
+        r"Password.*:\s*$",
+        r"Auswahl.*:\s*$",
+        r"Enter a number.*:\s*$",
+        r"Gib eine Zahl ein.*:\s*$",
+        r"Pakete zum bereinigen.*:\s*$",
+        r"Packages to cleanBuild.*:\s*$",
+        r"Diffs anzeigen.*:\s*$",
+        r"Diffs to show.*:\s*$",
+        r"Mit Installation fortfahren.*\?\s*$",
+        r"Proceed with installation.*\?\s*$",
+        r"Möchten Sie fortfahren.*\?\s*$",
+        r"Do you want to continue.*\?\s*$",
+        r"Is this ok \[y/d/N\]:\s*$",
+    ]
+    return any(re.search(pat, stripped) for pat in prompt_patterns)
+
+def ensure_sudo():
+    if os.geteuid() == 0:
+        return True
+    print(f"  {DIM}🔑 Prüfe Krallen-Berechtigung (sudo)...{RESET}")
+    res = subprocess.run(["sudo", "-v"])
+    return res.returncode == 0
+
+def run_with_cat_ui(cmd, initial_status="Arbeite im Hintergrund"):
+    ui = CatTaskUI(initial_status)
+    master_fd, slave_fd = pty.openpty()
+
+    env = os.environ.copy()
+    env["TERM"] = "xterm-256color"
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+
+    proc = subprocess.Popen(
+        cmd,
+        stdin=slave_fd,
+        stdout=slave_fd,
+        stderr=slave_fd,
+        env=env,
+        close_fds=True
+    )
+    os.close(slave_fd)
+
+    ui.start()
+    buffer = ""
+    recent_lines = []
+
+    try:
+        while True:
+            rlist, _, _ = select.select([master_fd], [], [], 0.1)
+            if rlist:
+                try:
+                    data = os.read(master_fd, 4096)
+                except OSError:
+                    break
+                if not data:
+                    break
+
+                text = data.decode("utf-8", errors="replace")
+                buffer += text
+
+                while "\n" in buffer:
+                    line, buffer = buffer.split("\n", 1)
+                    clean_line = ANSI_ESCAPE.sub("", line).strip()
+                    if clean_line:
+                        recent_lines.append(clean_line)
+                        if len(recent_lines) > 25:
+                            recent_lines.pop(0)
+                        detect_phase(clean_line, ui)
+
+                clean_tail = ANSI_ESCAPE.sub("", buffer)
+                if is_prompt(clean_tail):
+                    ui.pause()
+                    question = clean_tail.strip()
+                    print(f"\n  {YELLOW}🐱 Meow! Bestätigung nötig:{RESET}")
+                    try:
+                        user_reply = input(f"  {BOLD}{WHITE}{question}{RESET} ")
+                    except (KeyboardInterrupt, EOFError):
+                        user_reply = "n"
+                    os.write(master_fd, (user_reply + "\n").encode("utf-8"))
+                    buffer = ""
+                    print()
+                    ui.resume()
+
+            if proc.poll() is not None:
+                while True:
+                    r, _, _ = select.select([master_fd], [], [], 0.05)
+                    if not r:
+                        break
+                    try:
+                        data = os.read(master_fd, 4096)
+                        if not data:
+                            break
+                        for l in ANSI_ESCAPE.sub("", data.decode("utf-8", errors="replace")).splitlines():
+                            if l.strip():
+                                recent_lines.append(l.strip())
+                    except OSError:
+                        break
+                break
+    finally:
+        ui.stop()
+        os.close(master_fd)
+        proc.wait()
+
+    return proc.returncode, recent_lines
+
+# =====================================================================
+# SUCH-BACKENDS
+# =====================================================================
+
+def search_arch(query):
+    results = []
+    seen = set()
+
+    try:
+        pac_out = subprocess.check_output(["pacman", "-Ss", query], text=True, stderr=subprocess.DEVNULL)
+        lines = pac_out.strip().split("\n")
+        for i in range(0, len(lines), 2):
+            if i + 1 < len(lines):
+                header = lines[i].strip()
+                desc = lines[i+1].strip()
+                match = re.match(r"^([^/]+)/(\S+)\s+(\S+)(.*)$", header)
+                if match:
+                    repo, name, ver, extra = match.groups()
+                    installed = "[installed]" in extra or "[Installiert]" in extra
+                    results.append({
+                        "repo": repo,
+                        "name": name,
+                        "pkg_id": name,
+                        "version": ver,
+                        "desc": desc,
+                        "installed": installed,
+                        "source": "pacman"
+                    })
+                    seen.add(name)
+    except subprocess.CalledProcessError:
+        pass
+
+    aur_helper = "yay" if shutil.which("yay") else ("paru" if shutil.which("paru") else None)
+    if aur_helper:
+        try:
+            aur_out = subprocess.check_output([aur_helper, "-Ssa", query], text=True, stderr=subprocess.DEVNULL)
+            lines = aur_out.strip().split("\n")
+            for i in range(0, len(lines), 2):
+                if i + 1 < len(lines):
+                    header = lines[i].strip()
+                    desc = lines[i+1].strip()
+                    match = re.match(r"^([^/]+)/(\S+)\s+(\S+)(.*)$", header)
+                    if match:
+                        repo, name, ver, extra = match.groups()
+                        if name not in seen:
+                            installed = "[installed]" in extra or "[Installiert]" in extra
+                            results.append({
+                                "repo": repo,
+                                "name": name,
+                                "pkg_id": name,
+                                "version": ver,
+                                "desc": desc,
+                                "installed": installed,
+                                "source": aur_helper
+                            })
+                            seen.add(name)
+        except subprocess.CalledProcessError:
+            pass
+
+    return results
+
+def search_debian(query):
+    results = []
+    try:
+        apt_out = subprocess.check_output(["apt-cache", "search", query], text=True, stderr=subprocess.DEVNULL)
+    except subprocess.CalledProcessError:
+        return results
+
+    raw_items = []
+    for line in apt_out.strip().splitlines():
+        if " - " in line:
+            name, desc = line.split(" - ", 1)
+            raw_items.append((name.strip(), desc.strip()))
+
+    raw_items = raw_items[:45]
+    if not raw_items:
+        return results
+
+    pkg_names = [name for name, _ in raw_items]
+    installed_set = set()
+    try:
+        dpkg_out = subprocess.check_output(
+            ["dpkg-query", "-W", "-f=${Package}\t${Status}\n"] + pkg_names,
+            text=True,
+            stderr=subprocess.DEVNULL
+        )
+        for line in dpkg_out.splitlines():
+            parts = line.split("\t")
+            if len(parts) == 2 and "install ok installed" in parts[1]:
+                installed_set.add(parts[0])
+    except subprocess.CalledProcessError:
+        pass
+
+    versions = {}
+    try:
+        policy_out = subprocess.check_output(["apt-cache", "policy"] + pkg_names, text=True, stderr=subprocess.DEVNULL)
+        current_pkg = None
+        for line in policy_out.splitlines():
+            if not line.startswith(" ") and line.endswith(":"):
+                current_pkg = line[:-1].strip()
+            elif current_pkg and ("Candidate:" in line or "Installationskandidat:" in line):
+                versions[current_pkg] = line.split(":", 1)[1].strip()
+    except subprocess.CalledProcessError:
+        pass
+
+    for name, desc in raw_items:
+        results.append({
+            "repo": "apt",
+            "name": name,
+            "pkg_id": name,
+            "version": versions.get(name, "?"),
+            "desc": desc,
+            "installed": name in installed_set,
+            "source": "apt"
+        })
+    return results
+
+def search_fedora(query):
+    results = []
+    tool = "dnf" if shutil.which("dnf") else "yum"
+    installed_set = set()
+    try:
+        rpm_out = subprocess.check_output(["rpm", "-qa", "--qf", "%{NAME}\n"], text=True, stderr=subprocess.DEVNULL)
+        installed_set = set(rpm_out.splitlines())
+    except subprocess.CalledProcessError:
+        pass
+
+    try:
+        out = subprocess.check_output([tool, "search", "-q", query], text=True, stderr=subprocess.DEVNULL)
+        for line in out.splitlines():
+            if " : " in line and not line.startswith("="):
+                left, desc = line.split(" : ", 1)
+                name = left.strip().rsplit(".", 1)[0]
+                results.append({
+                    "repo": tool,
+                    "name": name,
+                    "pkg_id": name,
+                    "version": "repo",
+                    "desc": desc.strip(),
+                    "installed": name in installed_set,
+                    "source": tool
+                })
+    except subprocess.CalledProcessError:
+        pass
+    return results[:45]
+
+def search_suse(query):
+    results = []
+    try:
+        out = subprocess.check_output(["zypper", "--non-interactive", "search", query], text=True, stderr=subprocess.DEVNULL)
+        for line in out.splitlines():
+            parts = [p.strip() for p in line.split("|")]
+            if len(parts) >= 4 and parts[0] in ("i", "i+", "v", ""):
+                installed = parts[0].startswith("i")
+                name = parts[1]
+                desc = parts[2]
+                results.append({
+                    "repo": "zypper",
+                    "name": name,
+                    "pkg_id": name,
+                    "version": "repo",
+                    "desc": desc,
+                    "installed": installed,
+                    "source": "zypper"
+                })
+    except subprocess.CalledProcessError:
+        pass
+    return results[:45]
+
+def search_alpine(query):
+    results = []
+    installed_set = set()
+    try:
+        inst = subprocess.check_output(["apk", "info"], text=True, stderr=subprocess.DEVNULL)
+        installed_set = set(inst.splitlines())
+    except subprocess.CalledProcessError:
+        pass
+
+    try:
+        out = subprocess.check_output(["apk", "search", "-v", query], text=True, stderr=subprocess.DEVNULL)
+        for line in out.splitlines():
+            if " - " in line:
+                pkg_full, desc = line.split(" - ", 1)
+                # paketname-version-rel trennen
+                m = re.match(r"^(.+?)-([0-9][^-]*-r[0-9]+)$", pkg_full.strip())
+                name = m.group(1) if m else pkg_full.strip()
+                ver = m.group(2) if m else "?"
+                results.append({
+                    "repo": "apk",
+                    "name": name,
+                    "pkg_id": name,
+                    "version": ver,
+                    "desc": desc.strip(),
+                    "installed": name in installed_set,
+                    "source": "apk"
+                })
+    except subprocess.CalledProcessError:
+        pass
+    return results[:45]
+
+def search_void(query):
+    results = []
+    try:
+        out = subprocess.check_output(["xbps-query", "-Rs", query], text=True, stderr=subprocess.DEVNULL)
+        for line in out.splitlines():
+            m = re.match(r"^\[(.)\]\s+(\S+)\s+(.*)$", line.strip())
+            if m:
+                state, pkg_ver, desc = m.groups()
+                name = pkg_ver.rsplit("-", 1)[0]
+                ver = pkg_ver.rsplit("-", 1)[1] if "-" in pkg_ver else "?"
+                results.append({
+                    "repo": "xbps",
+                    "name": name,
+                    "pkg_id": name,
+                    "version": ver,
+                    "desc": desc.strip(),
+                    "installed": state == "*",
+                    "source": "xbps"
+                })
+    except subprocess.CalledProcessError:
+        pass
+    return results[:45]
+
+def search_gentoo(query):
+    results = []
+    try:
+        out = subprocess.check_output(["emerge", "--search", query], text=True, stderr=subprocess.DEVNULL)
+        blocks = out.split("\n*  ")
+        for b in blocks[1:]:
+            lines = b.splitlines()
+            if not lines:
+                continue
+            pkg_id = lines[0].strip()
+            name = pkg_id.split("/")[-1]
+            ver = "?"
+            desc = ""
+            installed = False
+            for l in lines[1:]:
+                l = l.strip()
+                if l.startswith("Latest version available:"):
+                    ver = l.split(":", 1)[1].strip()
+                elif l.startswith("Latest version installed:") and "[ Not Installed ]" not in l:
+                    installed = True
+                elif l.startswith("Description:"):
+                    desc = l.split(":", 1)[1].strip()
+            results.append({
+                "repo": "portage",
+                "name": name,
+                "pkg_id": pkg_id,
+                "version": ver,
+                "desc": desc,
+                "installed": installed,
+                "source": "emerge"
+            })
+    except subprocess.CalledProcessError:
+        pass
+    return results[:30]
+
+def search_nix(query):
+    results = []
+    try:
+        out = subprocess.check_output(["nix", "search", "nixpkgs", query], text=True, stderr=subprocess.DEVNULL)
+        lines = out.splitlines()
+        for i in range(0, len(lines), 2):
+            header = ANSI_ESCAPE.sub("", lines[i]).strip()
+            desc = ANSI_ESCAPE.sub("", lines[i+1]).strip() if i + 1 < len(lines) else ""
+            if header.startswith("* "):
+                parts = header[2:].split(" ")
+                attr = parts[0]
+                ver = parts[1].strip("()") if len(parts) > 1 else "nix"
+                name = attr.split(".")[-1]
+                results.append({
+                    "repo": "nixpkgs",
+                    "name": name,
+                    "pkg_id": f"nixpkgs#{name}",
+                    "version": ver,
+                    "desc": desc,
+                    "installed": False,
+                    "source": "nix"
+                })
+    except subprocess.CalledProcessError:
+        pass
+    return results[:35]
+
+# --- UNIVERSELLE EXTRAS (Flatpak, Snap, Brew) ---
+
+def search_flatpak(query):
+    results = []
+    installed_ids = set()
+    try:
+        inst = subprocess.check_output(["flatpak", "list", "--app", "--columns=application"], text=True, stderr=subprocess.DEVNULL)
+        installed_ids = set(inst.splitlines())
+    except subprocess.CalledProcessError:
+        pass
+
+    try:
+        out = subprocess.check_output(
+            ["flatpak", "search", "--columns=name,description,application,version,remotes", query],
+            text=True,
+            stderr=subprocess.DEVNULL
+        )
+        for line in out.splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 3:
+                name = parts[0].strip()
+                desc = parts[1].strip()
+                app_id = parts[2].strip()
+                ver = parts[3].strip() if len(parts) > 3 and parts[3].strip() else "flatpak"
+                results.append({
+                    "repo": "flatpak",
+                    "name": f"{name} ({app_id})",
+                    "pkg_id": app_id,
+                    "version": ver,
+                    "desc": desc,
+                    "installed": app_id in installed_ids,
+                    "source": "flatpak"
+                })
+    except subprocess.CalledProcessError:
+        pass
+    return results[:25]
+
+def search_snap(query):
+    results = []
+    installed_snaps = set()
+    try:
+        inst = subprocess.check_output(["snap", "list"], text=True, stderr=subprocess.DEVNULL)
+        for line in inst.splitlines()[1:]:
+            if line.split():
+                installed_snaps.add(line.split()[0])
+    except subprocess.CalledProcessError:
+        pass
+
+    try:
+        out = subprocess.check_output(["snap", "find", query], text=True, stderr=subprocess.DEVNULL)
+        for line in out.splitlines()[1:]:
+            parts = re.split(r"\s{2,}", line.strip())
+            if len(parts) >= 5:
+                name, ver, _, _, summary = parts[0], parts[1], parts[2], parts[3], parts[4]
+                results.append({
+                    "repo": "snap",
+                    "name": name,
+                    "pkg_id": name,
+                    "version": ver,
+                    "desc": summary,
+                    "installed": name in installed_snaps,
+                    "source": "snap"
+                })
+    except subprocess.CalledProcessError:
+        pass
+    return results[:25]
+
+def search_brew(query):
+    results = []
+    installed_brew = set()
+    try:
+        inst = subprocess.check_output(["brew", "list", "-1"], text=True, stderr=subprocess.DEVNULL)
+        installed_brew = set(inst.splitlines())
+    except subprocess.CalledProcessError:
+        pass
+
+    try:
+        out = subprocess.check_output(["brew", "search", query], text=True, stderr=subprocess.DEVNULL)
+        for line in out.splitlines():
+            name = line.strip()
+            if name and not name.startswith("==>"):
+                results.append({
+                    "repo": "brew",
+                    "name": name,
+                    "pkg_id": name,
+                    "version": "brew",
+                    "desc": "Homebrew Formel / Cask",
+                    "installed": name in installed_brew,
+                    "source": "brew"
+                })
+    except subprocess.CalledProcessError:
+        pass
+    return results[:25]
+
+def search_all_sources(query):
+    results = []
+    native = ENV_INFO["native"]
+
+    if native == "arch":
+        results.extend(search_arch(query))
+    elif native == "debian":
+        results.extend(search_debian(query))
+    elif native == "fedora":
+        results.extend(search_fedora(query))
+    elif native == "suse":
+        results.extend(search_suse(query))
+    elif native == "alpine":
+        results.extend(search_alpine(query))
+    elif native == "void":
+        results.extend(search_void(query))
+    elif native == "gentoo":
+        results.extend(search_gentoo(query))
+    elif native == "nix":
+        results.extend(search_nix(query))
+
+    if "flatpak" in ENV_INFO["extras"]:
+        results.extend(search_flatpak(query))
+    if "snap" in ENV_INFO["extras"]:
+        results.extend(search_snap(query))
+    if "brew" in ENV_INFO["extras"]:
+        results.extend(search_brew(query))
+
+    return results
+
+# =====================================================================
+# BEFEHLE: SEARCH, REMOVE, UPDATE
+# =====================================================================
+
+def get_repo_color(repo):
+    if repo in ("aur", "flatpak"):
+        return MAGENTA
+    elif repo in ("apt", "dnf", "yum", "zypper", "snap"):
+        return YELLOW
+    elif repo in ("brew", "nixpkgs", "portage", "apk", "xbps"):
+        return BLUE
+    return GREEN
+
+def cmd_search(query):
+    if not ENV_INFO["all"]:
+        print(f"\n  {RED}😿 Fauch! Kein unterstützter Paketmanager auf diesem System gefunden.{RESET}\n")
+        return
+
+    print()
+    sources_txt = " & ".join(ENV_INFO["all"])
+    loader = CatTaskUI(f"Schnüffle ({sources_txt}) nach '{query}' *sniff sniff*")
+    loader.start()
+    results = search_all_sources(query)
+    loader.stop()
+
+    if not results:
+        print(f"  {RED}😿 Fauch! Keine Beute für '{query}' gefunden, meow.{RESET}\n")
+        return
+
+    divider("─", 64, BRIGHT_CYAN)
+    print(f"  {BRIGHT_CYAN}🐱 Purrrr! {BOLD}{len(results)}{RESET}{BRIGHT_CYAN} Leckerbissen für '{query}' gefunden:{RESET}")
+    divider("─", 64, BRIGHT_CYAN)
+
+    for idx, pkg in enumerate(results, start=1):
+        repo_color = get_repo_color(pkg["repo"])
+        inst_tag = f" {BRIGHT_CYAN}✔ [Im Körbchen]{RESET}" if pkg["installed"] else ""
+        print(f"  {BOLD}{YELLOW}{idx:>2}{RESET} {DIM}│{RESET} {repo_color}{pkg['repo']}{RESET}/{BOLD}{WHITE}{pkg['name']}{RESET} {DIM}({pkg['version']}){RESET}{inst_tag}")
+        if pkg["desc"]:
+            print(f"     {DIM}└─ {pkg['desc']}{RESET}")
+
+    divider("─", 64, DIM)
+    try:
+        choice = input(f"  {BRIGHT_CYAN}🐾 Meow?{RESET} {BOLD}Welche Nummer soll ich fangen?{RESET} {DIM}(0 / Enter = Wegschleichen):{RESET} ").strip()
+    except (KeyboardInterrupt, EOFError):
+        print(f"\n  {DIM}*huscht unter das Sofa* Abgebrochen, meow.{RESET}\n")
+        return
+
+    if not choice or choice == "0":
+        print(f"  {DIM}Purr... dann rolle ich mich wieder zusammen. Beendet.{RESET}\n")
+        return
+
+    if not choice.isdigit():
+        print(f"  {RED}Hiss! Das ist keine gültige Zahl, meow.{RESET}\n")
+        return
+
+    num = int(choice)
+    if 1 <= num <= len(results):
+        selected = results[num - 1]
+        pkg_id = selected["pkg_id"]
+        src = selected["source"]
+        print()
+
+        needs_sudo = src not in ("yay", "paru", "flatpak", "brew", "nix")
+        if needs_sudo and not ensure_sudo():
+            print(f"  {RED}Fauch! Ohne Sudo-Erlaubnis darf ich nichts installieren.{RESET}\n")
+            return
+
+        divider("═", 64, BRIGHT_CYAN)
+        print(f"  {BRIGHT_CYAN}🐱 Mrrp! Installiere {BOLD}{selected['name']}{RESET}{BRIGHT_CYAN} via {src}...{RESET}")
+        divider("─", 64, DIM)
+
+        cmd_map = {
+            "pacman": ["sudo", "pacman", "-S", "--noconfirm", pkg_id],
+            "yay": ["yay", "-S", "--answerclean", "None", "--answerdiff", "None", pkg_id],
+            "paru": ["paru", "-S", "--answerclean", "None", "--answerdiff", "None", pkg_id],
+            "apt": ["sudo", "apt-get", "install", "-y", pkg_id],
+            "dnf": ["sudo", "dnf", "install", "-y", pkg_id],
+            "yum": ["sudo", "yum", "install", "-y", pkg_id],
+            "zypper": ["sudo", "zypper", "--non-interactive", "install", pkg_id],
+            "apk": ["sudo", "apk", "add", pkg_id],
+            "xbps": ["sudo", "xbps-install", "-y", pkg_id],
+            "emerge": ["sudo", "emerge", pkg_id],
+            "nix": ["nix", "profile", "install", pkg_id],
+            "flatpak": ["flatpak", "install", "-y", pkg_id],
+            "snap": ["sudo", "snap", "install", pkg_id],
+            "brew": ["brew", "install", pkg_id],
+        }
+
+        cmd = cmd_map[src]
+        code, logs = run_with_cat_ui(cmd, f"Hole & installiere {selected['name']}")
+        divider("═", 64, GREEN if code == 0 else RED)
+        if code == 0:
+            print(f"  {GREEN}Purrrr~ {BOLD}{selected['name']}{RESET}{GREEN} liegt jetzt sauber im Körbchen, meow! 🐾{RESET}\n")
+        else:
+            print(f"  {RED}😿 Fauch! Beim Installieren von {selected['name']} ist etwas schiefgelaufen:{RESET}")
+            for err_line in logs[-6:]:
+                print(f"     {DIM}{err_line}{RESET}")
+            print()
+    else:
+        print(f"  {RED}Fauch! Diese Nummer steht nicht auf der Liste.{RESET}\n")
+
+def cmd_remove(pkg_name):
+    print()
+    native = ENV_INFO["native"]
+
+    # Prüfen ob es ein Flatpak, Snap oder Brew Paket ist, bevor System-Manager genutzt wird
+    src = native
+    if "flatpak" in ENV_INFO["extras"]:
+        chk = subprocess.run(["flatpak", "info", pkg_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if chk.returncode == 0:
+            src = "flatpak"
+    if src == native and "snap" in ENV_INFO["extras"]:
+        chk = subprocess.run(["snap", "list", pkg_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if chk.returncode == 0:
+            src = "snap"
+    if src == native and "brew" in ENV_INFO["extras"]:
+        chk = subprocess.run(["brew", "list", pkg_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if chk.returncode == 0:
+            src = "brew"
+
+    needs_sudo = src not in ("flatpak", "brew")
+    if needs_sudo and not ensure_sudo():
+        print(f"  {RED}Fauch! Ohne Sudo-Erlaubnis darf ich nichts löschen.{RESET}\n")
+        return
+
+    divider("═", 64, YELLOW)
+    print(f"  {YELLOW}😾 *Krallen ausfahr* Entferne {BOLD}{pkg_name}{RESET}{YELLOW} ({src}) im Hintergrund...{RESET}")
+    divider("─", 64, DIM)
+
+    if src == "arch":
+        aur = "yay" if shutil.which("yay") else ("paru" if shutil.which("paru") else None)
+        cmd = [aur, "-Rns", pkg_name] if aur else ["sudo", "pacman", "-Rns", pkg_name]
+    elif src == "debian":
+        cmd = ["sudo", "apt-get", "purge", "--autoremove", "-y", pkg_name]
+    elif src == "fedora":
+        tool = "dnf" if shutil.which("dnf") else "yum"
+        cmd = ["sudo", tool, "remove", "-y", pkg_name]
+    elif src == "suse":
+        cmd = ["sudo", "zypper", "--non-interactive", "remove", "--clean-deps", pkg_name]
+    elif src == "alpine":
+        cmd = ["sudo", "apk", "del", pkg_name]
+    elif src == "void":
+        cmd = ["sudo", "xbps-remove", "-Ry", pkg_name]
+    elif src == "gentoo":
+        cmd = ["sudo", "emerge", "--depclean", pkg_name]
+    elif src == "nix":
+        cmd = ["nix", "profile", "remove", pkg_name]
+    elif src == "flatpak":
+        cmd = ["flatpak", "uninstall", "-y", pkg_name]
+    elif src == "snap":
+        cmd = ["sudo", "snap", "remove", pkg_name]
+    elif src == "brew":
+        cmd = ["brew", "uninstall", pkg_name]
+    else:
+        print(f"  {RED}Fauch! Unbekannter Paketmanager.{RESET}\n")
+        return
+
+    code, logs = run_with_cat_ui(cmd, f"Kratze {pkg_name} weg")
+    divider("═", 64, BRIGHT_CYAN if code == 0 else RED)
+    if code == 0:
+        print(f"  {BRIGHT_CYAN}Meow, {pkg_name} ist weg und alles wieder sauber geleckt. 🐾{RESET}\n")
+    else:
+        print(f"  {RED}😿 Fauch! Konnte {pkg_name} nicht entfernen:{RESET}")
+        for err_line in logs[-5:]:
+            print(f"     {DIM}{err_line}{RESET}")
+        print()
+
+def cmd_update(pkg_name=None):
+    print()
+    native = ENV_INFO["native"]
+    if not ensure_sudo():
+        print(f"  {RED}Fauch! Ohne Sudo-Erlaubnis darf ich keine Updates machen.{RESET}\n")
+        return
+
+    divider("═", 64, BRIGHT_CYAN)
+    if pkg_name:
+        print(f"  {BRIGHT_CYAN}🐱 Mrrp! Putze {BOLD}{pkg_name}{RESET}{BRIGHT_CYAN} auf Hochglanz...{RESET}")
+        divider("─", 64, DIM)
+
+        if native == "arch":
+            is_off = subprocess.run(["pacman", "-Si", pkg_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+            aur = "yay" if shutil.which("yay") else ("paru" if shutil.which("paru") else None)
+            if is_off:
+                cmd = ["sudo", "pacman", "-S", "--needed", pkg_name]
+            elif aur:
+                cmd = [aur, "-S", "--needed", "--answerclean", "None", "--answerdiff", "None", pkg_name]
+            else:
+                cmd = ["sudo", "pacman", "-S", "--needed", pkg_name]
+        elif native == "debian":
+            cmd = ["sudo", "sh", "-c", f"apt-get update && apt-get install --only-upgrade -y {pkg_name}"]
+        elif native == "fedora":
+            tool = "dnf" if shutil.which("dnf") else "yum"
+            cmd = ["sudo", tool, "upgrade", "-y", pkg_name]
+        elif native == "suse":
+            cmd = ["sudo", "zypper", "--non-interactive", "update", pkg_name]
+        elif native == "alpine":
+            cmd = ["sudo", "apk", "upgrade", pkg_name]
+        elif native == "void":
+            cmd = ["sudo", "xbps-install", "-u", pkg_name]
+        elif native == "gentoo":
+            cmd = ["sudo", "emerge", "--update", pkg_name]
+        elif native == "nix":
+            cmd = ["nix", "profile", "upgrade", pkg_name]
+        else:
+            print(f"  {RED}Fauch! Unbekanntes System.{RESET}\n")
+            return
+
+        code, logs = run_with_cat_ui(cmd, f"Aktualisiere {pkg_name}")
+    else:
+        print(f"  {BRIGHT_CYAN}✨ Purrrr... Große Fellpflege ({', '.join(ENV_INFO['all'])}) läuft!{RESET}")
+        divider("─", 64, DIM)
+
+        if native == "arch":
+            aur = "yay" if shutil.which("yay") else ("paru" if shutil.which("paru") else None)
+            cmd = [aur, "-Syu", "--answerclean", "None", "--answerdiff", "None"] if aur else ["sudo", "pacman", "-Syu"]
+        elif native == "debian":
+            cmd = ["sudo", "sh", "-c", "apt-get update && apt-get upgrade -y"]
+        elif native == "fedora":
+            tool = "dnf" if shutil.which("dnf") else "yum"
+            cmd = ["sudo", tool, "upgrade", "-y"]
+        elif native == "suse":
+            cmd = ["sudo", "zypper", "--non-interactive", "update"]
+        elif native == "alpine":
+            cmd = ["sudo", "apk", "upgrade"]
+        elif native == "void":
+            cmd = ["sudo", "xbps-install", "-Su"]
+        elif native == "gentoo":
+            cmd = ["sudo", "emerge", "--update", "--deep", "--newuse", "@world"]
+        elif native == "nix":
+            cmd = ["nix", "profile", "upgrade", ".*"]
+        else:
+            print(f"  {RED}Fauch! Unbekanntes System.{RESET}\n")
+            return
+
+        code, logs = run_with_cat_ui(cmd, "Aktualisiere System & Pakete")
+
+        # Universelle Zusatz-Paketmanager bei Voll-Update ebenfalls aktualisieren
+        if code == 0 and "flatpak" in ENV_INFO["extras"]:
+            run_with_cat_ui(["flatpak", "update", "-y"], "Putze Flatpak-Apps")
+        if code == 0 and "snap" in ENV_INFO["extras"]:
+            run_with_cat_ui(["sudo", "snap", "refresh"], "Frische Snaps auf")
+        if code == 0 and "brew" in ENV_INFO["extras"]:
+            run_with_cat_ui(["brew", "upgrade"], "Aktualisiere Homebrew")
+
+    divider("═", 64, GREEN if code == 0 else RED)
+    if code == 0:
+        print(f"  {GREEN}Purrrr~ Alles wieder blitzblank und auf dem neuesten Stand! 🐾{RESET}\n")
+    else:
+        print(f"  {RED}😿 Fauch! Beim Update gab es ein Problem:{RESET}")
+        for err_line in logs[-6:]:
+            print(f"     {DIM}{err_line}{RESET}")
+        print()
+
+def print_help():
+    print_banner()
+    mgr_hint = " & ".join(ENV_INFO["all"]) if ENV_INFO["all"] else "Paketmanager"
+    print(f"  {BOLD}{WHITE}Meow! So benutzt du mich ({ENV_INFO['label']}):{RESET}\n")
+    print(f"  {BRIGHT_CYAN}cats{RESET}              {DIM}│{RESET} Zeigt Katze, OS, aktive Backends & Version")
+    print(f"  {BRIGHT_CYAN}cats -s <NAME>{RESET}    {DIM}│{RESET} Schnüffelt in {mgr_hint}")
+    print(f"  {BRIGHT_CYAN}cats -r <NAME>{RESET}    {DIM}│{RESET} Kratzt ein Paket inkl. Abhängigkeiten weg")
+    print(f"  {BRIGHT_CYAN}cats -u{RESET}           {DIM}│{RESET} Große Fellpflege für das gesamte System")
+    print(f"  {BRIGHT_CYAN}cats -u <NAME>{RESET}    {DIM}│{RESET} Putzt ein einzelnes Paket auf die neueste Version")
+    divider("─", 64, DIM)
+
+def main():
+    args = sys.argv[1:]
+
+    if not args:
+        print_banner()
+        return
+
+    flag = args[0]
+
+    if flag in ("-h", "--help"):
+        print_help()
+    elif flag == "-s":
+        if len(args) < 2:
+            print(f"\n  {RED}Miau? Du musst mir schon sagen, wonach ich suchen soll! Beispiel: cats -s neovim{RESET}\n")
+            sys.exit(1)
+        cmd_search(" ".join(args[1:]))
+    elif flag == "-r":
+        if len(args) < 2:
+            print(f"\n  {RED}Miau? Welches Paket soll ich wegkratzen? Beispiel: cats -r neovim{RESET}\n")
+            sys.exit(1)
+        cmd_remove(args[1])
+    elif flag == "-u":
+        if len(args) >= 2:
+            cmd_update(args[1])
+        else:
+            cmd_update()
+    else:
+        print(f"\n  {RED}Fauch! Unbekannte Option: {flag}{RESET}")
+        print_help()
+        sys.exit(1)
+
+if __name__ == "__main__":
+    main()
