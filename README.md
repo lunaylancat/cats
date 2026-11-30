@@ -24,4 +24,4 @@ cats -u <NAME>    # Aktualisiert ein einzelnes Paket
 
 ## About
 Erstellt von Lunay Lancat — lunay.lancat.de
-Inspired by puyo @ https://github.com/catcodelabs/puyo
+Inspired by [puyo](https://github.com/catcodelabs/puyo)
