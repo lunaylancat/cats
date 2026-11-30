@@ -1,12 +1,12 @@
 # 🐱 cats — Clever Alternative Terminal Search
 
-Ein interaktiver Terminal-Wrapper mit Katzen-UI für Linux-Paketmanager (`pacman`, `yay`/`paru`, `apt`, `dnf`, `zypper`, `apk`, `xbps`, `emerge`, `nix`, `flatpak`, `snap`, `brew`).
+An interactive terminal wrapper with a cat-themed UI for Linux package managers (`pacman`, `yay`/`paru`, `apt`, `dnf`, `zypper`, `apk`, `xbps`, `emerge`, `nix`, `flatpak`, `snap`, `brew`).
 
 ## Features
-- Automatische OS- und Paketmanager-Erkennung
-- Gemeinsame Suche über System-Repositories, AUR und universelle Paketformate
-- Hintergrund-UI mit Pfoten-Animation und automatischer Erkennung von Rückfragen
-- Einfache Befehle für Suche/Installation (`-s`), Deinstallation (`-r`) und Updates (`-u`)
+- Automatic OS and package manager detection
+- Unified search across system repositories, the AUR, and universal package formats
+- Background UI with paw animations and automatic prompt detection
+- Simple commands for searching/installing (`-s`), removing (`-r`), and updating (`-u`)
 
 ## Installation
 
@@ -15,13 +15,14 @@ sudo curl -fsSL https://raw.githubusercontent.com/lunaylancat/cats/main/cats -o 
 sudo chmod +x /usr/local/bin/cats
 ```
 
-## Verwendung
-cats              # Zeigt Banner, OS & aktive Backends
-cats -s <NAME>    # Sucht Pakete und installiert per Auswahl
-cats -r <NAME>    # Entfernt ein Paket inkl. ungenutzter Abhängigkeiten
-cats -u           # Aktualisiert das gesamte System
-cats -u <NAME>    # Aktualisiert ein einzelnes Paket
+## Usage
+cats              # Displays banner, OS & active backends
+cats -s <NAME>    # Searches for packages and installs by selection
+cats -r <NAME>    # Removes a package including unused dependencies
+cats -u           # Updates the entire system
+cats -u <NAME>    # Updates a single package
 
 ## About
-Erstellt von Lunay Lancat — lunay.lancat.de
+Created [Lunay Lancat](lunay.lancat.de)
+
 Inspired by [puyo](https://github.com/catcodelabs/puyo)
