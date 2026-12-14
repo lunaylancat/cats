@@ -14,8 +14,9 @@ import tempfile
 import fcntl
 import termios
 import struct
+import getpass
 
-VERSION = "2.1.3"
+VERSION = "2.1.4"
 GITHUB_RAW_URL = "https://raw.githubusercontent.com/lunaylancat/cats/main/cats"
 GITHUB_REPO_URL = "https://github.com/lunaylancat/cats"
 
@@ -358,6 +359,11 @@ def detect_phase(clean_line, ui):
         ui.set_status("Running final grooming hooks...")
 
 
+def is_password_prompt(text):
+    low = text.lower()
+    return any(k in low for k in ["passwort", "password", "[sudo]"])
+
+
 def is_prompt(clean_text):
     stripped = clean_text.strip()
     if not stripped:
@@ -419,6 +425,27 @@ def _sudo_keepalive(stop_event):
         subprocess.run(["sudo", "-n", "-v"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def _ask_user_for_pty(master_fd, prompt_text, context_lines, ui):
+    ui.pause()
+    if context_lines:
+        print(f"\n  {DIM}" + "\n  ".join(context_lines) + f"{RESET}")
+    if is_password_prompt(prompt_text):
+        print(f"\n  {YELLOW}🔑 Meow! Sudo password required:{RESET}")
+        try:
+            user_reply = getpass.getpass(f"  {BOLD}{WHITE}{prompt_text}{RESET} ")
+        except (KeyboardInterrupt, EOFError):
+            user_reply = ""
+    else:
+        print(f"\n  {YELLOW}🐱 Meow! Confirmation required:{RESET}")
+        try:
+            user_reply = input(f"  {BOLD}{WHITE}{prompt_text}{RESET} ")
+        except (KeyboardInterrupt, EOFError):
+            user_reply = "n"
+    os.write(master_fd, (user_reply + "\n").encode("utf-8"))
+    print()
+    ui.resume()
+
+
 def run_with_cat_ui(cmd, initial_status="Working in the background"):
     ui = CatTaskUI(initial_status)
     master_fd, slave_fd = pty.openpty()
@@ -427,15 +454,14 @@ def run_with_cat_ui(cmd, initial_status="Working in the background"):
     env = os.environ.copy()
     env["TERM"] = "xterm-256color"
     env["DEBIAN_FRONTEND"] = "noninteractive"
-    env["LC_ALL"] = env.get("LC_ALL", "")
 
+    # Kein start_new_session=True, damit controlling terminal & sudo-Kontext erhalten bleiben
     proc = subprocess.Popen(
         cmd,
         stdin=slave_fd,
         stdout=slave_fd,
         stderr=slave_fd,
         env=env,
-        start_new_session=True,
         close_fds=True
     )
     os.close(slave_fd)
@@ -476,36 +502,14 @@ def run_with_cat_ui(cmd, initial_status="Working in the background"):
 
                         if is_prompt(clean_line) and clean_line != last_prompt_handled:
                             last_prompt_handled = clean_line
-                            ui.pause()
-                            context = "\n  ".join(recent_lines[-4:-1])
-                            if context:
-                                print(f"\n  {DIM}{context}{RESET}")
-                            print(f"\n  {YELLOW}🐱 Meow! Confirmation required:{RESET}")
-                            try:
-                                user_reply = input(f"  {BOLD}{WHITE}{clean_line}{RESET} ")
-                            except (KeyboardInterrupt, EOFError):
-                                user_reply = "n"
-                            os.write(master_fd, (user_reply + "\n").encode("utf-8"))
-                            print()
-                            ui.resume()
+                            _ask_user_for_pty(master_fd, clean_line, recent_lines[-4:-1], ui)
 
                 clean_tail = ANSI_ESCAPE.sub("", buffer).replace("\r", "")
                 if clean_tail.strip() and is_prompt(clean_tail) and clean_tail.strip() != last_prompt_handled:
                     question = clean_tail.strip()
                     last_prompt_handled = question
-                    ui.pause()
-                    context = "\n  ".join(recent_lines[-3:])
-                    if context:
-                        print(f"\n  {DIM}{context}{RESET}")
-                    print(f"\n  {YELLOW}🐱 Meow! Confirmation required:{RESET}")
-                    try:
-                        user_reply = input(f"  {BOLD}{WHITE}{question}{RESET} ")
-                    except (KeyboardInterrupt, EOFError):
-                        user_reply = "n"
-                    os.write(master_fd, (user_reply + "\n").encode("utf-8"))
+                    _ask_user_for_pty(master_fd, question, recent_lines[-3:], ui)
                     buffer = ""
-                    print()
-                    ui.resume()
             else:
                 idle_ticks += 1
                 if idle_ticks == 8:
@@ -516,19 +520,8 @@ def run_with_cat_ui(cmd, initial_status="Working in the background"):
                         candidate.endswith("?") or candidate.endswith(":") or "[" in candidate
                     ):
                         last_prompt_handled = candidate
-                        ui.pause()
-                        context = "\n  ".join(recent_lines[-4:])
-                        print(f"\n  {YELLOW}🐱 Meow! Process is waiting for input:{RESET}")
-                        if context:
-                            print(f"  {DIM}{context}{RESET}")
-                        try:
-                            user_reply = input(f"  {BOLD}{WHITE}{candidate}{RESET} ")
-                        except (KeyboardInterrupt, EOFError):
-                            user_reply = ""
-                        os.write(master_fd, (user_reply + "\n").encode("utf-8"))
+                        _ask_user_for_pty(master_fd, candidate, recent_lines[-4:], ui)
                         buffer = ""
-                        print()
-                        ui.resume()
 
             if proc.poll() is not None:
                 while True:
