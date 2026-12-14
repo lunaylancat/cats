@@ -11,8 +11,11 @@ import time
 import threading
 import urllib.request
 import tempfile
+import fcntl
+import termios
+import struct
 
-VERSION = "2.1.2"
+VERSION = "2.1.3"
 GITHUB_RAW_URL = "https://raw.githubusercontent.com/lunaylancat/cats/main/cats"
 GITHUB_REPO_URL = "https://github.com/lunaylancat/cats"
 
@@ -70,6 +73,7 @@ CAT_ARTS = [
      ( -.- ) zZ  < {{meow}}
       > ~ <  {RESET}"""
 ]
+
 
 def detect_environment():
     os_id = ""
@@ -152,10 +156,13 @@ def detect_environment():
         "all": backends + extras
     }
 
+
 ENV_INFO = detect_environment()
+
 
 def divider(char="─", length=64, color=DIM):
     print(f"{color}{char * length}{RESET}")
+
 
 def print_banner():
     art = random.choice(CAT_ARTS).format(meow=random.choice(MEOWS))
@@ -166,6 +173,7 @@ def print_banner():
     print(f"  {DIM}About:{RESET}        {WHITE}Lunay Lancat{RESET} {DIM}│{RESET} {BRIGHT_CYAN}https://lunay.lancat.de{RESET}")
     divider("═", 64, BRIGHT_CYAN)
 
+
 # =====================================================================
 # SELF-UPDATE CHECK & UPDATER
 # =====================================================================
@@ -173,6 +181,7 @@ def print_banner():
 def parse_version(ver_str):
     parts = re.findall(r"\d+", ver_str)
     return tuple(int(p) for p in parts) if parts else (0,)
+
 
 def fetch_remote_script(timeout=3.5):
     url = f"{GITHUB_RAW_URL}?t={int(time.time())}"
@@ -187,6 +196,7 @@ def fetch_remote_script(timeout=3.5):
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
+
 def check_for_self_update():
     try:
         content = fetch_remote_script(timeout=3.5)
@@ -200,6 +210,7 @@ def check_for_self_update():
                 divider("─", 64, YELLOW)
     except Exception:
         pass
+
 
 def cmd_self_update():
     print()
@@ -256,6 +267,7 @@ def cmd_self_update():
             except OSError:
                 pass
 
+
 # =====================================================================
 # UI & PROCESS EXECUTION
 # =====================================================================
@@ -303,7 +315,7 @@ class CatTaskUI:
                 detail = self.detail
             if not paused:
                 paw = self.paws[idx % len(self.paws)]
-                det_str = f" {DIM}({detail[:28]}){RESET}" if detail else ""
+                det_str = f" {DIM}({detail[:32]}){RESET}" if detail else ""
                 sys.stdout.write(f"\r\033[2K  {paw}  {WHITE}{status}{RESET}{det_str}")
                 sys.stdout.flush()
                 idx += 1
@@ -320,6 +332,7 @@ class CatTaskUI:
             self.thread.join()
         sys.stdout.write("\r\033[2K")
         sys.stdout.flush()
+
 
 def detect_phase(clean_line, ui):
     low = clean_line.lower()
@@ -344,19 +357,26 @@ def detect_phase(clean_line, ui):
     elif any(k in low for k in ["post-transaction", "processing triggers", "trigger für", "scriptlet"]):
         ui.set_status("Running final grooming hooks...")
 
+
 def is_prompt(clean_text):
     stripped = clean_text.strip()
     if not stripped:
         return False
+
+    last_line = stripped.splitlines()[-1].strip()
+
     prompt_patterns = [
         r"\[[JjYy]/[Nn]\]\s*$",
-        r"\[[Jj]/[Nn]\]\s*$",
         r"\([JjYy]/[Nn]\)\s*$",
-        r"::\s*.*:\s*$",
-        r"==>\s*.*:\s*$",
+        r"\[y/d/N\]\s*:?\s*$",
+        r"\(default=.*\)\s*:?\s*$",
+        r"^::\s*.*[?:]\s*$",
+        r"^==>\s*.*[?:]\s*$",
         r"Passwort.*:\s*$",
         r"Password.*:\s*$",
+        r"\[sudo\].*:\s*$",
         r"Auswahl.*:\s*$",
+        r"Enter a selection.*:\s*$",
         r"Enter a number.*:\s*$",
         r"Gib eine Zahl ein.*:\s*$",
         r"Pakete zum bereinigen.*:\s*$",
@@ -367,9 +387,22 @@ def is_prompt(clean_text):
         r"Proceed with installation.*\?\s*$",
         r"Möchten Sie fortfahren.*\?\s*$",
         r"Do you want to continue.*\?\s*$",
-        r"Is this ok \[y/d/N\]:\s*$",
+        r"ersetzen\?\s*\[.*\]\s*$",
+        r"Replace .*\?\s*\[.*\]\s*$",
+        r"Import PGP key.*\?\s*\[.*\]\s*$",
+        r"PGP-Schlüssel.*importieren\?\s*\[.*\]\s*$",
     ]
-    return any(re.search(pat, stripped) for pat in prompt_patterns)
+    return any(re.search(pat, last_line, re.IGNORECASE) for pat in prompt_patterns)
+
+
+def _set_pty_size(fd):
+    try:
+        cols, rows = shutil.get_terminal_size((100, 30))
+        winsize = struct.pack("HHHH", rows, cols, 0, 0)
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, winsize)
+    except Exception:
+        pass
+
 
 def ensure_sudo():
     if os.geteuid() == 0:
@@ -378,13 +411,23 @@ def ensure_sudo():
     res = subprocess.run(["sudo", "-v"])
     return res.returncode == 0
 
+
+def _sudo_keepalive(stop_event):
+    if os.geteuid() == 0:
+        return
+    while not stop_event.wait(50):
+        subprocess.run(["sudo", "-n", "-v"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def run_with_cat_ui(cmd, initial_status="Working in the background"):
     ui = CatTaskUI(initial_status)
     master_fd, slave_fd = pty.openpty()
+    _set_pty_size(slave_fd)
 
     env = os.environ.copy()
     env["TERM"] = "xterm-256color"
     env["DEBIAN_FRONTEND"] = "noninteractive"
+    env["LC_ALL"] = env.get("LC_ALL", "")
 
     proc = subprocess.Popen(
         cmd,
@@ -392,18 +435,26 @@ def run_with_cat_ui(cmd, initial_status="Working in the background"):
         stdout=slave_fd,
         stderr=slave_fd,
         env=env,
+        start_new_session=True,
         close_fds=True
     )
     os.close(slave_fd)
 
+    sudo_stop = threading.Event()
+    sudo_thread = threading.Thread(target=_sudo_keepalive, args=(sudo_stop,), daemon=True)
+    sudo_thread.start()
+
     ui.start()
     buffer = ""
     recent_lines = []
+    last_prompt_handled = ""
+    idle_ticks = 0
 
     try:
         while True:
-            rlist, _, _ = select.select([master_fd], [], [], 0.1)
+            rlist, _, _ = select.select([master_fd], [], [], 0.15)
             if rlist:
+                idle_ticks = 0
                 try:
                     data = os.read(master_fd, 4096)
                 except OSError:
@@ -416,17 +467,36 @@ def run_with_cat_ui(cmd, initial_status="Working in the background"):
 
                 while "\n" in buffer:
                     line, buffer = buffer.split("\n", 1)
-                    clean_line = ANSI_ESCAPE.sub("", line).strip()
+                    clean_line = ANSI_ESCAPE.sub("", line).replace("\r", "").strip()
                     if clean_line:
                         recent_lines.append(clean_line)
-                        if len(recent_lines) > 25:
+                        if len(recent_lines) > 30:
                             recent_lines.pop(0)
                         detect_phase(clean_line, ui)
 
-                clean_tail = ANSI_ESCAPE.sub("", buffer)
-                if is_prompt(clean_tail):
-                    ui.pause()
+                        if is_prompt(clean_line) and clean_line != last_prompt_handled:
+                            last_prompt_handled = clean_line
+                            ui.pause()
+                            context = "\n  ".join(recent_lines[-4:-1])
+                            if context:
+                                print(f"\n  {DIM}{context}{RESET}")
+                            print(f"\n  {YELLOW}🐱 Meow! Confirmation required:{RESET}")
+                            try:
+                                user_reply = input(f"  {BOLD}{WHITE}{clean_line}{RESET} ")
+                            except (KeyboardInterrupt, EOFError):
+                                user_reply = "n"
+                            os.write(master_fd, (user_reply + "\n").encode("utf-8"))
+                            print()
+                            ui.resume()
+
+                clean_tail = ANSI_ESCAPE.sub("", buffer).replace("\r", "")
+                if clean_tail.strip() and is_prompt(clean_tail) and clean_tail.strip() != last_prompt_handled:
                     question = clean_tail.strip()
+                    last_prompt_handled = question
+                    ui.pause()
+                    context = "\n  ".join(recent_lines[-3:])
+                    if context:
+                        print(f"\n  {DIM}{context}{RESET}")
                     print(f"\n  {YELLOW}🐱 Meow! Confirmation required:{RESET}")
                     try:
                         user_reply = input(f"  {BOLD}{WHITE}{question}{RESET} ")
@@ -436,6 +506,29 @@ def run_with_cat_ui(cmd, initial_status="Working in the background"):
                     buffer = ""
                     print()
                     ui.resume()
+            else:
+                idle_ticks += 1
+                if idle_ticks == 8:
+                    candidate = ANSI_ESCAPE.sub("", buffer).replace("\r", "").strip()
+                    if not candidate and recent_lines:
+                        candidate = recent_lines[-1]
+                    if candidate and candidate != last_prompt_handled and (
+                        candidate.endswith("?") or candidate.endswith(":") or "[" in candidate
+                    ):
+                        last_prompt_handled = candidate
+                        ui.pause()
+                        context = "\n  ".join(recent_lines[-4:])
+                        print(f"\n  {YELLOW}🐱 Meow! Process is waiting for input:{RESET}")
+                        if context:
+                            print(f"  {DIM}{context}{RESET}")
+                        try:
+                            user_reply = input(f"  {BOLD}{WHITE}{candidate}{RESET} ")
+                        except (KeyboardInterrupt, EOFError):
+                            user_reply = ""
+                        os.write(master_fd, (user_reply + "\n").encode("utf-8"))
+                        buffer = ""
+                        print()
+                        ui.resume()
 
             if proc.poll() is not None:
                 while True:
@@ -453,11 +546,16 @@ def run_with_cat_ui(cmd, initial_status="Working in the background"):
                         break
                 break
     finally:
+        sudo_stop.set()
         ui.stop()
-        os.close(master_fd)
+        try:
+            os.close(master_fd)
+        except OSError:
+            pass
         proc.wait()
 
     return proc.returncode, recent_lines
+
 
 # =====================================================================
 # SEARCH BACKENDS
@@ -473,7 +571,7 @@ def search_arch(query):
         for i in range(0, len(lines), 2):
             if i + 1 < len(lines):
                 header = lines[i].strip()
-                desc = lines[i+1].strip()
+                desc = lines[i + 1].strip()
                 match = re.match(r"^([^/]+)/(\S+)\s+(\S+)(.*)$", header)
                 if match:
                     repo, name, ver, extra = match.groups()
@@ -499,7 +597,7 @@ def search_arch(query):
             for i in range(0, len(lines), 2):
                 if i + 1 < len(lines):
                     header = lines[i].strip()
-                    desc = lines[i+1].strip()
+                    desc = lines[i + 1].strip()
                     match = re.match(r"^([^/]+)/(\S+)\s+(\S+)(.*)$", header)
                     if match:
                         repo, name, ver, extra = match.groups()
@@ -519,6 +617,7 @@ def search_arch(query):
             pass
 
     return results
+
 
 def search_debian(query):
     results = []
@@ -576,6 +675,7 @@ def search_debian(query):
         })
     return results
 
+
 def search_fedora(query):
     results = []
     tool = "dnf" if shutil.which("dnf") else "yum"
@@ -605,6 +705,7 @@ def search_fedora(query):
         pass
     return results[:45]
 
+
 def search_suse(query):
     results = []
     try:
@@ -627,6 +728,7 @@ def search_suse(query):
     except subprocess.CalledProcessError:
         pass
     return results[:45]
+
 
 def search_alpine(query):
     results = []
@@ -658,6 +760,7 @@ def search_alpine(query):
         pass
     return results[:45]
 
+
 def search_void(query):
     results = []
     try:
@@ -680,6 +783,7 @@ def search_void(query):
     except subprocess.CalledProcessError:
         pass
     return results[:45]
+
 
 def search_gentoo(query):
     results = []
@@ -716,6 +820,7 @@ def search_gentoo(query):
         pass
     return results[:30]
 
+
 def search_nix(query):
     results = []
     try:
@@ -723,7 +828,7 @@ def search_nix(query):
         lines = out.splitlines()
         for i in range(0, len(lines), 2):
             header = ANSI_ESCAPE.sub("", lines[i]).strip()
-            desc = ANSI_ESCAPE.sub("", lines[i+1]).strip() if i + 1 < len(lines) else ""
+            desc = ANSI_ESCAPE.sub("", lines[i + 1]).strip() if i + 1 < len(lines) else ""
             if header.startswith("* "):
                 parts = header[2:].split(" ")
                 attr = parts[0]
@@ -741,6 +846,7 @@ def search_nix(query):
     except subprocess.CalledProcessError:
         pass
     return results[:35]
+
 
 # --- UNIVERSAL EXTRAS (Flatpak, Snap, Brew) ---
 
@@ -779,6 +885,7 @@ def search_flatpak(query):
         pass
     return results[:25]
 
+
 def search_snap(query):
     results = []
     installed_snaps = set()
@@ -809,6 +916,7 @@ def search_snap(query):
         pass
     return results[:25]
 
+
 def search_brew(query):
     results = []
     installed_brew = set()
@@ -835,6 +943,7 @@ def search_brew(query):
     except subprocess.CalledProcessError:
         pass
     return results[:25]
+
 
 def search_all_sources(query):
     results = []
@@ -866,6 +975,7 @@ def search_all_sources(query):
 
     return results
 
+
 # =====================================================================
 # COMMANDS: SEARCH, REMOVE, UPDATE
 # =====================================================================
@@ -878,6 +988,7 @@ def get_repo_color(repo):
     elif repo in ("brew", "nixpkgs", "portage", "apk", "xbps"):
         return BLUE
     return GREEN
+
 
 def cmd_search(query):
     if not ENV_INFO["all"]:
@@ -967,6 +1078,7 @@ def cmd_search(query):
     else:
         print(f"  {RED}Hiss! That number is not on the list.{RESET}\n")
 
+
 def cmd_remove(pkg_name):
     print()
     native = ENV_INFO["native"]
@@ -1032,6 +1144,7 @@ def cmd_remove(pkg_name):
             print(f"     {DIM}{err_line}{RESET}")
         print()
 
+
 def cmd_update(pkg_name=None):
     print()
     native = ENV_INFO["native"]
@@ -1050,7 +1163,7 @@ def cmd_update(pkg_name=None):
             if is_off:
                 cmd = ["sudo", "pacman", "-S", "--needed", pkg_name]
             elif aur:
-                cmd = [aur, "-S", "--needed", "--answerclean", "None", "--answerdiff", "None", pkg_name]
+                cmd = [aur, "-S", "--needed", "--answerclean", "None", "--answerdiff", "None", "--answerupgrade", "None", pkg_name]
             else:
                 cmd = ["sudo", "pacman", "-S", "--needed", pkg_name]
         elif native == "debian":
@@ -1079,7 +1192,7 @@ def cmd_update(pkg_name=None):
 
         if native == "arch":
             aur = "yay" if shutil.which("yay") else ("paru" if shutil.which("paru") else None)
-            cmd = [aur, "-Syu", "--answerclean", "None", "--answerdiff", "None"] if aur else ["sudo", "pacman", "-Syu"]
+            cmd = [aur, "-Syu", "--answerclean", "None", "--answerdiff", "None", "--answerupgrade", "None"] if aur else ["sudo", "pacman", "-Syu"]
         elif native == "debian":
             cmd = ["sudo", "sh", "-c", "apt-get update && apt-get upgrade -y"]
         elif native == "fedora":
@@ -1117,6 +1230,7 @@ def cmd_update(pkg_name=None):
             print(f"     {DIM}{err_line}{RESET}")
         print()
 
+
 def print_help():
     print_banner()
     mgr_hint = " & ".join(ENV_INFO["all"]) if ENV_INFO["all"] else "package managers"
@@ -1128,6 +1242,7 @@ def print_help():
     print(f"  {BRIGHT_CYAN}cats -u <NAME>{RESET}    {DIM}│{RESET} Polishes a single package to the latest version")
     print(f"  {BRIGHT_CYAN}cats update{RESET}       {DIM}│{RESET} Updates cats itself to the latest GitHub release")
     divider("─", 64, DIM)
+
 
 def main():
     args = sys.argv[1:]
@@ -1168,6 +1283,7 @@ def main():
         sys.exit(1)
 
     check_for_self_update()
+
 
 if __name__ == "__main__":
     main()
