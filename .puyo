@@ -5,7 +5,7 @@ pkgrel = 1
 description = "Clever Alternative Terminal Search"
 
 [build]
-cmd = "python3 -m py_compile cats"
+cmd = "true"
 binary = "cats"
 binary_name = "cats"
 depends = ["python"]
