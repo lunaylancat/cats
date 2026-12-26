@@ -21,11 +21,13 @@ puyo lunaylancat/cats
 ```
 
 ## Usage
+```bash
 cats              # Displays banner, OS & active backends
 cats -s <NAME>    # Searches for packages and installs by selection
 cats -r <NAME>    # Removes a package including unused dependencies
 cats -u           # Updates the entire system
 cats -u <NAME>    # Updates a single package
+```
 
 ## About
 Created [Lunay Lancat](lunay.lancat.de)
