@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 import sys
 import os
-import pty
-import select
 import subprocess
 import shutil
 import re
@@ -11,12 +9,8 @@ import time
 import threading
 import urllib.request
 import tempfile
-import fcntl
-import termios
-import struct
-import getpass
 
-VERSION = "2.1.4"
+VERSION = "2.2.0"
 GITHUB_RAW_URL = "https://raw.githubusercontent.com/lunaylancat/cats/main/cats"
 GITHUB_REPO_URL = "https://github.com/lunaylancat/cats"
 
@@ -176,6 +170,68 @@ def print_banner():
 
 
 # =====================================================================
+# SIMPLE SPINNER (ONLY FOR SEARCH & GITHUB FETCH)
+# =====================================================================
+
+class CatSpinner:
+    def __init__(self, status="Sniffing"):
+        self.status = status
+        self.running = False
+        self.thread = None
+        self.paws = [
+            f"{BRIGHT_CYAN}🐾 {DIM}· · · ·{RESET}",
+            f"{DIM}· {BRIGHT_CYAN}🐾 {DIM}· · ·{RESET}",
+            f"{DIM}· · {BRIGHT_CYAN}🐾 {DIM}· ·{RESET}",
+            f"{DIM}· · · {BRIGHT_CYAN}🐾 {DIM}·{RESET}",
+            f"{DIM}· · · · {BRIGHT_CYAN}🐾{RESET}",
+            f"{DIM}· · · {BRIGHT_CYAN}🐾 {DIM}·{RESET}",
+            f"{DIM}· · {BRIGHT_CYAN}🐾 {DIM}· ·{RESET}",
+            f"{DIM}· {BRIGHT_CYAN}🐾 {DIM}· · ·{RESET}",
+        ]
+
+    def _animate(self):
+        idx = 0
+        while self.running:
+            paw = self.paws[idx % len(self.paws)]
+            sys.stdout.write(f"\r\033[2K  {paw}  {WHITE}{self.status}{RESET}")
+            sys.stdout.flush()
+            idx += 1
+            time.sleep(0.11)
+
+    def start(self):
+        self.running = True
+        self.thread = threading.Thread(target=self._animate, daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        self.running = False
+        if self.thread:
+            self.thread.join()
+        sys.stdout.write("\r\033[2K")
+        sys.stdout.flush()
+
+
+# =====================================================================
+# DIRECT PROCESS EXECUTION (NO HIDING, 100% NATIVE TERMINAL OUTPUT)
+# =====================================================================
+
+def ensure_sudo():
+    if os.geteuid() == 0:
+        return True
+    print(f"  {DIM}🔑 Checking claw permissions (sudo)...{RESET}")
+    res = subprocess.run(["sudo", "-v"])
+    return res.returncode == 0
+
+
+def run_direct(cmd):
+    try:
+        res = subprocess.run(cmd)
+        return res.returncode
+    except KeyboardInterrupt:
+        return 130
+
+
+# =====================================================================
 # SELF-UPDATE CHECK & UPDATER
 # =====================================================================
 
@@ -215,7 +271,7 @@ def check_for_self_update():
 
 def cmd_self_update():
     print()
-    loader = CatTaskUI("Sniffing GitHub for the latest cats version")
+    loader = CatSpinner("Sniffing GitHub for the latest cats version")
     loader.start()
     try:
         remote_code = fetch_remote_script(timeout=8.0)
@@ -267,287 +323,6 @@ def cmd_self_update():
                 os.remove(tmp_path)
             except OSError:
                 pass
-
-
-# =====================================================================
-# UI & PROCESS EXECUTION
-# =====================================================================
-
-class CatTaskUI:
-    def __init__(self, initial_status="Preparing paws"):
-        self.status = initial_status
-        self.detail = ""
-        self.running = False
-        self.paused = False
-        self.thread = None
-        self.lock = threading.Lock()
-        self.paws = [
-            f"{BRIGHT_CYAN}🐾 {DIM}· · · ·{RESET}",
-            f"{DIM}· {BRIGHT_CYAN}🐾 {DIM}· · ·{RESET}",
-            f"{DIM}· · {BRIGHT_CYAN}🐾 {DIM}· ·{RESET}",
-            f"{DIM}· · · {BRIGHT_CYAN}🐾 {DIM}·{RESET}",
-            f"{DIM}· · · · {BRIGHT_CYAN}🐾{RESET}",
-            f"{DIM}· · · {BRIGHT_CYAN}🐾 {DIM}·{RESET}",
-            f"{DIM}· · {BRIGHT_CYAN}🐾 {DIM}· ·{RESET}",
-            f"{DIM}· {BRIGHT_CYAN}🐾 {DIM}· · ·{RESET}",
-        ]
-
-    def set_status(self, status, detail=""):
-        with self.lock:
-            self.status = status
-            self.detail = detail
-
-    def pause(self):
-        with self.lock:
-            self.paused = True
-        sys.stdout.write("\r\033[2K")
-        sys.stdout.flush()
-
-    def resume(self):
-        with self.lock:
-            self.paused = False
-
-    def _animate(self):
-        idx = 0
-        while self.running:
-            with self.lock:
-                paused = self.paused
-                status = self.status
-                detail = self.detail
-            if not paused:
-                paw = self.paws[idx % len(self.paws)]
-                det_str = f" {DIM}({detail[:32]}){RESET}" if detail else ""
-                sys.stdout.write(f"\r\033[2K  {paw}  {WHITE}{status}{RESET}{det_str}")
-                sys.stdout.flush()
-                idx += 1
-            time.sleep(0.11)
-
-    def start(self):
-        self.running = True
-        self.thread = threading.Thread(target=self._animate, daemon=True)
-        self.thread.start()
-
-    def stop(self):
-        self.running = False
-        if self.thread:
-            self.thread.join()
-        sys.stdout.write("\r\033[2K")
-        sys.stdout.flush()
-
-
-def detect_phase(clean_line, ui):
-    low = clean_line.lower()
-    if any(k in low for k in ["synchronisiere", "synchronizing", "hit:", "get:", "holen:", "ok:", "reading package lists", "paketlisten", "metadata", "metadaten", "fetch", "updating repositories"]):
-        ui.set_status("Sniffing for fresh package lists...")
-    elif any(k in low for k in ["widersprüchen", "conflicts", "resolving dependencies", "löse abhängigkeiten", "dependency tree", "abhängigkeitsbaum", "calculating"]):
-        ui.set_status("Sorting dependencies in the basket...")
-    elif "pkbuild" in low or ("überprüfe" in low and "source" in low) or ("checking" in low and "sources" in low):
-        ui.set_status("Inspecting blueprint (PKGBUILD)...")
-    elif any(k in low for k in ["lade", "downloading", "empfange", "retrieving", "cloning", "klone", "pulling"]):
-        ui.set_status("Hunting files from the web...", clean_line.strip())
-    elif any(k in low for k in ["entpacke", "extracting", "unpacking", "vorbereitung zum entpacken"]):
-        ui.set_status("Unpacking the cardboard box...", clean_line.strip())
-    elif any(k in low for k in ["starte build()", "starting build()", "compiling", "building", "cmake", "cargo", "make["]):
-        ui.set_status("Crafting & compiling package...", "This may take a moment, purrr")
-    elif any(k in low for k in ["starte package()", "starting package()", "erzeuge paket", "creating package"]):
-        ui.set_status("Bundling up the finished package...")
-    elif any(k in low for k in ["installiere", "installing", "aktualisiere", "upgrading", "setting up", "wird eingerichtet", "deploying"]):
-        ui.set_status("Placing package into system basket...", clean_line.strip())
-    elif any(k in low for k in ["entferne", "removing", "purging", "wird gelöscht", "erasing", "uninstalling"]):
-        ui.set_status("Scratching package out of system...", clean_line.strip())
-    elif any(k in low for k in ["post-transaction", "processing triggers", "trigger für", "scriptlet"]):
-        ui.set_status("Running final grooming hooks...")
-
-
-def is_password_prompt(text):
-    low = text.lower()
-    return any(k in low for k in ["passwort", "password", "[sudo]"])
-
-
-def is_prompt(clean_text):
-    stripped = clean_text.strip()
-    if not stripped:
-        return False
-
-    last_line = stripped.splitlines()[-1].strip()
-
-    prompt_patterns = [
-        r"\[[JjYy]/[Nn]\]\s*$",
-        r"\([JjYy]/[Nn]\)\s*$",
-        r"\[y/d/N\]\s*:?\s*$",
-        r"\(default=.*\)\s*:?\s*$",
-        r"^::\s*.*[?:]\s*$",
-        r"^==>\s*.*[?:]\s*$",
-        r"Passwort.*:\s*$",
-        r"Password.*:\s*$",
-        r"\[sudo\].*:\s*$",
-        r"Auswahl.*:\s*$",
-        r"Enter a selection.*:\s*$",
-        r"Enter a number.*:\s*$",
-        r"Gib eine Zahl ein.*:\s*$",
-        r"Pakete zum bereinigen.*:\s*$",
-        r"Packages to cleanBuild.*:\s*$",
-        r"Diffs anzeigen.*:\s*$",
-        r"Diffs to show.*:\s*$",
-        r"Mit Installation fortfahren.*\?\s*$",
-        r"Proceed with installation.*\?\s*$",
-        r"Möchten Sie fortfahren.*\?\s*$",
-        r"Do you want to continue.*\?\s*$",
-        r"ersetzen\?\s*\[.*\]\s*$",
-        r"Replace .*\?\s*\[.*\]\s*$",
-        r"Import PGP key.*\?\s*\[.*\]\s*$",
-        r"PGP-Schlüssel.*importieren\?\s*\[.*\]\s*$",
-    ]
-    return any(re.search(pat, last_line, re.IGNORECASE) for pat in prompt_patterns)
-
-
-def _set_pty_size(fd):
-    try:
-        cols, rows = shutil.get_terminal_size((100, 30))
-        winsize = struct.pack("HHHH", rows, cols, 0, 0)
-        fcntl.ioctl(fd, termios.TIOCSWINSZ, winsize)
-    except Exception:
-        pass
-
-
-def ensure_sudo():
-    if os.geteuid() == 0:
-        return True
-    print(f"  {DIM}🔑 Checking claw permissions (sudo)...{RESET}")
-    res = subprocess.run(["sudo", "-v"])
-    return res.returncode == 0
-
-
-def _sudo_keepalive(stop_event):
-    if os.geteuid() == 0:
-        return
-    while not stop_event.wait(50):
-        subprocess.run(["sudo", "-n", "-v"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
-def _ask_user_for_pty(master_fd, prompt_text, context_lines, ui):
-    ui.pause()
-    if context_lines:
-        print(f"\n  {DIM}" + "\n  ".join(context_lines) + f"{RESET}")
-    if is_password_prompt(prompt_text):
-        print(f"\n  {YELLOW}🔑 Meow! Sudo password required:{RESET}")
-        try:
-            user_reply = getpass.getpass(f"  {BOLD}{WHITE}{prompt_text}{RESET} ")
-        except (KeyboardInterrupt, EOFError):
-            user_reply = ""
-    else:
-        print(f"\n  {YELLOW}🐱 Meow! Confirmation required:{RESET}")
-        try:
-            user_reply = input(f"  {BOLD}{WHITE}{prompt_text}{RESET} ")
-        except (KeyboardInterrupt, EOFError):
-            user_reply = "n"
-    os.write(master_fd, (user_reply + "\n").encode("utf-8"))
-    print()
-    ui.resume()
-
-
-def run_with_cat_ui(cmd, initial_status="Working in the background"):
-    ui = CatTaskUI(initial_status)
-    master_fd, slave_fd = pty.openpty()
-    _set_pty_size(slave_fd)
-
-    env = os.environ.copy()
-    env["TERM"] = "xterm-256color"
-    env["DEBIAN_FRONTEND"] = "noninteractive"
-
-    # Kein start_new_session=True, damit controlling terminal & sudo-Kontext erhalten bleiben
-    proc = subprocess.Popen(
-        cmd,
-        stdin=slave_fd,
-        stdout=slave_fd,
-        stderr=slave_fd,
-        env=env,
-        close_fds=True
-    )
-    os.close(slave_fd)
-
-    sudo_stop = threading.Event()
-    sudo_thread = threading.Thread(target=_sudo_keepalive, args=(sudo_stop,), daemon=True)
-    sudo_thread.start()
-
-    ui.start()
-    buffer = ""
-    recent_lines = []
-    last_prompt_handled = ""
-    idle_ticks = 0
-
-    try:
-        while True:
-            rlist, _, _ = select.select([master_fd], [], [], 0.15)
-            if rlist:
-                idle_ticks = 0
-                try:
-                    data = os.read(master_fd, 4096)
-                except OSError:
-                    break
-                if not data:
-                    break
-
-                text = data.decode("utf-8", errors="replace")
-                buffer += text
-
-                while "\n" in buffer:
-                    line, buffer = buffer.split("\n", 1)
-                    clean_line = ANSI_ESCAPE.sub("", line).replace("\r", "").strip()
-                    if clean_line:
-                        recent_lines.append(clean_line)
-                        if len(recent_lines) > 30:
-                            recent_lines.pop(0)
-                        detect_phase(clean_line, ui)
-
-                        if is_prompt(clean_line) and clean_line != last_prompt_handled:
-                            last_prompt_handled = clean_line
-                            _ask_user_for_pty(master_fd, clean_line, recent_lines[-4:-1], ui)
-
-                clean_tail = ANSI_ESCAPE.sub("", buffer).replace("\r", "")
-                if clean_tail.strip() and is_prompt(clean_tail) and clean_tail.strip() != last_prompt_handled:
-                    question = clean_tail.strip()
-                    last_prompt_handled = question
-                    _ask_user_for_pty(master_fd, question, recent_lines[-3:], ui)
-                    buffer = ""
-            else:
-                idle_ticks += 1
-                if idle_ticks == 8:
-                    candidate = ANSI_ESCAPE.sub("", buffer).replace("\r", "").strip()
-                    if not candidate and recent_lines:
-                        candidate = recent_lines[-1]
-                    if candidate and candidate != last_prompt_handled and (
-                        candidate.endswith("?") or candidate.endswith(":") or "[" in candidate
-                    ):
-                        last_prompt_handled = candidate
-                        _ask_user_for_pty(master_fd, candidate, recent_lines[-4:], ui)
-                        buffer = ""
-
-            if proc.poll() is not None:
-                while True:
-                    r, _, _ = select.select([master_fd], [], [], 0.05)
-                    if not r:
-                        break
-                    try:
-                        data = os.read(master_fd, 4096)
-                        if not data:
-                            break
-                        for l in ANSI_ESCAPE.sub("", data.decode("utf-8", errors="replace")).splitlines():
-                            if l.strip():
-                                recent_lines.append(l.strip())
-                    except OSError:
-                        break
-                break
-    finally:
-        sudo_stop.set()
-        ui.stop()
-        try:
-            os.close(master_fd)
-        except OSError:
-            pass
-        proc.wait()
-
-    return proc.returncode, recent_lines
 
 
 # =====================================================================
@@ -990,7 +765,7 @@ def cmd_search(query):
 
     print()
     sources_txt = " & ".join(ENV_INFO["all"])
-    loader = CatTaskUI(f"Sniffing ({sources_txt}) for '{query}' *sniff sniff*")
+    loader = CatSpinner(f"Sniffing ({sources_txt}) for '{query}' *sniff sniff*")
     loader.start()
     results = search_all_sources(query)
     loader.stop()
@@ -1042,13 +817,13 @@ def cmd_search(query):
         divider("─", 64, DIM)
 
         cmd_map = {
-            "pacman": ["sudo", "pacman", "-S", "--noconfirm", pkg_id],
-            "yay": ["yay", "-S", "--answerclean", "None", "--answerdiff", "None", pkg_id],
-            "paru": ["paru", "-S", "--answerclean", "None", "--answerdiff", "None", pkg_id],
+            "pacman": ["sudo", "pacman", "-S", pkg_id],
+            "yay": ["yay", "-S", pkg_id],
+            "paru": ["paru", "-S", pkg_id],
             "apt": ["sudo", "apt-get", "install", "-y", pkg_id],
             "dnf": ["sudo", "dnf", "install", "-y", pkg_id],
             "yum": ["sudo", "yum", "install", "-y", pkg_id],
-            "zypper": ["sudo", "zypper", "--non-interactive", "install", pkg_id],
+            "zypper": ["sudo", "zypper", "install", pkg_id],
             "apk": ["sudo", "apk", "add", pkg_id],
             "xbps": ["sudo", "xbps-install", "-y", pkg_id],
             "emerge": ["sudo", "emerge", pkg_id],
@@ -1058,16 +833,12 @@ def cmd_search(query):
             "brew": ["brew", "install", pkg_id],
         }
 
-        cmd = cmd_map[src]
-        code, logs = run_with_cat_ui(cmd, f"Catching & installing {selected['name']}")
+        code = run_direct(cmd_map[src])
         divider("═", 64, GREEN if code == 0 else RED)
         if code == 0:
             print(f"  {GREEN}Purrrr~ {BOLD}{selected['name']}{RESET}{GREEN} is now cozy in your basket, meow! 🐾{RESET}\n")
         else:
-            print(f"  {RED}😿 Hiss! Something went wrong while installing {selected['name']}:{RESET}")
-            for err_line in logs[-6:]:
-                print(f"     {DIM}{err_line}{RESET}")
-            print()
+            print(f"  {RED}😿 Hiss! Something went wrong while installing {selected['name']} (exit code {code}).{RESET}\n")
     else:
         print(f"  {RED}Hiss! That number is not on the list.{RESET}\n")
 
@@ -1096,7 +867,7 @@ def cmd_remove(pkg_name):
         return
 
     divider("═", 64, YELLOW)
-    print(f"  {YELLOW}😾 *Claws out* Removing {BOLD}{pkg_name}{RESET}{YELLOW} ({src}) in the background...{RESET}")
+    print(f"  {YELLOW}😾 *Claws out* Removing {BOLD}{pkg_name}{RESET}{YELLOW} ({src})...{RESET}")
     divider("─", 64, DIM)
 
     if src == "arch":
@@ -1108,7 +879,7 @@ def cmd_remove(pkg_name):
         tool = "dnf" if shutil.which("dnf") else "yum"
         cmd = ["sudo", tool, "remove", "-y", pkg_name]
     elif src == "suse":
-        cmd = ["sudo", "zypper", "--non-interactive", "remove", "--clean-deps", pkg_name]
+        cmd = ["sudo", "zypper", "remove", "--clean-deps", pkg_name]
     elif src == "alpine":
         cmd = ["sudo", "apk", "del", pkg_name]
     elif src == "void":
@@ -1127,15 +898,12 @@ def cmd_remove(pkg_name):
         print(f"  {RED}Hiss! Unknown package manager.{RESET}\n")
         return
 
-    code, logs = run_with_cat_ui(cmd, f"Scratching away {pkg_name}")
+    code = run_direct(cmd)
     divider("═", 64, BRIGHT_CYAN if code == 0 else RED)
     if code == 0:
         print(f"  {BRIGHT_CYAN}Meow, {pkg_name} is gone and everything is licked clean. 🐾{RESET}\n")
     else:
-        print(f"  {RED}😿 Hiss! Could not remove {pkg_name}:{RESET}")
-        for err_line in logs[-5:]:
-            print(f"     {DIM}{err_line}{RESET}")
-        print()
+        print(f"  {RED}😿 Hiss! Could not remove {pkg_name} (exit code {code}).{RESET}\n")
 
 
 def cmd_update(pkg_name=None):
@@ -1156,7 +924,7 @@ def cmd_update(pkg_name=None):
             if is_off:
                 cmd = ["sudo", "pacman", "-S", "--needed", pkg_name]
             elif aur:
-                cmd = [aur, "-S", "--needed", "--answerclean", "None", "--answerdiff", "None", "--answerupgrade", "None", pkg_name]
+                cmd = [aur, "-S", "--needed", pkg_name]
             else:
                 cmd = ["sudo", "pacman", "-S", "--needed", pkg_name]
         elif native == "debian":
@@ -1165,7 +933,7 @@ def cmd_update(pkg_name=None):
             tool = "dnf" if shutil.which("dnf") else "yum"
             cmd = ["sudo", tool, "upgrade", "-y", pkg_name]
         elif native == "suse":
-            cmd = ["sudo", "zypper", "--non-interactive", "update", pkg_name]
+            cmd = ["sudo", "zypper", "update", pkg_name]
         elif native == "alpine":
             cmd = ["sudo", "apk", "upgrade", pkg_name]
         elif native == "void":
@@ -1178,21 +946,21 @@ def cmd_update(pkg_name=None):
             print(f"  {RED}Hiss! Unknown system.{RESET}\n")
             return
 
-        code, logs = run_with_cat_ui(cmd, f"Updating {pkg_name}")
+        code = run_direct(cmd)
     else:
         print(f"  {BRIGHT_CYAN}✨ Purrrr... Full grooming session ({', '.join(ENV_INFO['all'])}) running!{RESET}")
         divider("─", 64, DIM)
 
         if native == "arch":
             aur = "yay" if shutil.which("yay") else ("paru" if shutil.which("paru") else None)
-            cmd = [aur, "-Syu", "--answerclean", "None", "--answerdiff", "None", "--answerupgrade", "None"] if aur else ["sudo", "pacman", "-Syu"]
+            cmd = [aur, "-Syu"] if aur else ["sudo", "pacman", "-Syu"]
         elif native == "debian":
             cmd = ["sudo", "sh", "-c", "apt-get update && apt-get upgrade -y"]
         elif native == "fedora":
             tool = "dnf" if shutil.which("dnf") else "yum"
             cmd = ["sudo", tool, "upgrade", "-y"]
         elif native == "suse":
-            cmd = ["sudo", "zypper", "--non-interactive", "update"]
+            cmd = ["sudo", "zypper", "update"]
         elif native == "alpine":
             cmd = ["sudo", "apk", "upgrade"]
         elif native == "void":
@@ -1205,23 +973,29 @@ def cmd_update(pkg_name=None):
             print(f"  {RED}Hiss! Unknown system.{RESET}\n")
             return
 
-        code, logs = run_with_cat_ui(cmd, "Updating system & packages")
+        code = run_direct(cmd)
 
         if code == 0 and "flatpak" in ENV_INFO["extras"]:
-            run_with_cat_ui(["flatpak", "update", "-y"], "Grooming Flatpak apps")
+            divider("─", 64, DIM)
+            print(f"  {BRIGHT_CYAN}🐱 Grooming Flatpak apps...{RESET}")
+            divider("─", 64, DIM)
+            run_direct(["flatpak", "update", "-y"])
         if code == 0 and "snap" in ENV_INFO["extras"]:
-            run_with_cat_ui(["sudo", "snap", "refresh"], "Refreshing Snaps")
+            divider("─", 64, DIM)
+            print(f"  {BRIGHT_CYAN}🐱 Refreshing Snaps...{RESET}")
+            divider("─", 64, DIM)
+            run_direct(["sudo", "snap", "refresh"])
         if code == 0 and "brew" in ENV_INFO["extras"]:
-            run_with_cat_ui(["brew", "upgrade"], "Updating Homebrew")
+            divider("─", 64, DIM)
+            print(f"  {BRIGHT_CYAN}🐱 Updating Homebrew...{RESET}")
+            divider("─", 64, DIM)
+            run_direct(["brew", "upgrade"])
 
     divider("═", 64, GREEN if code == 0 else RED)
     if code == 0:
         print(f"  {GREEN}Purrrr~ Everything is sparkling clean and up to date! 🐾{RESET}\n")
     else:
-        print(f"  {RED}😿 Hiss! Something went wrong during the update:{RESET}")
-        for err_line in logs[-6:]:
-            print(f"     {DIM}{err_line}{RESET}")
-        print()
+        print(f"  {RED}😿 Hiss! Something went wrong during the update (exit code {code}).{RESET}\n")
 
 
 def print_help():
