@@ -1,0 +1,12 @@
+[package]
+name = "cats"
+version = "2.1.4"
+pkgrel = 1
+description = "Clever Alternative Terminal Search"
+
+[build]
+cmd = "true"
+binary = "cats"
+binary_name = "cats"
+depends = ["python"]
+makedepends = ["python"]
