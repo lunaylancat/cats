@@ -1,4 +1,4 @@
-# 🐱 cats — Clever Alternative Terminal Search
+# 🐱 cats - Clever Alternative Terminal Search
 
 An interactive terminal wrapper with a cat-themed UI for Linux package managers (`pacman`, `yay`/`paru`, `apt`, `dnf`, `zypper`, `apk`, `xbps`, `emerge`, `nix`, `flatpak`, `snap`, `brew`).
 
@@ -9,10 +9,15 @@ An interactive terminal wrapper with a cat-themed UI for Linux package managers 
 - Simple commands for searching/installing (`-s`), removing (`-r`), and updating (`-u`)
 
 ## Installation
-
+Via `curl`:
 ```bash
 sudo curl -fsSL https://raw.githubusercontent.com/lunaylancat/cats/main/cats -o /usr/local/bin/cats
 sudo chmod +x /usr/local/bin/cats
+```
+
+or via [`puyo`](https://github.com/catcodelabs/puyo):
+```bash
+puyo lunaylancat/cats
 ```
 
 ## Usage
@@ -26,3 +31,5 @@ cats -u <NAME>    # Updates a single package
 Created [Lunay Lancat](lunay.lancat.de)
 
 Inspired by [puyo](https://github.com/catcodelabs/puyo)
+
+Indexed in the [CatCodeLabs xbps-src template repository](https://github.com/catcodelabs/xbps-templates)
