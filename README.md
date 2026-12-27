@@ -15,11 +15,6 @@ sudo curl -fsSL https://raw.githubusercontent.com/lunaylancat/cats/main/cats -o 
 sudo chmod +x /usr/local/bin/cats
 ```
 
-or via [`puyo`](https://github.com/catcodelabs/puyo):
-```bash
-puyo lunaylancat/cats
-```
-
 ## Usage
 ```bash
 cats              # Displays banner, OS & active backends
